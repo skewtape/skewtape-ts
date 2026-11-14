@@ -1,0 +1,4 @@
+# Mirrored into skewtape-ts by scripts/sdk-release.sh (the package is staged
+# in tape under sdk/ts). Installed modules and build output.
+node_modules/
+dist/
