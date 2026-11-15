@@ -4,6 +4,39 @@
  */
 
 export interface paths {
+    "/v1/bundles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bundles visible to the account
+         * @description The published bundles your account may download, each with its
+         *     files as the bundle's manifest lists them:
+         *     - each History snapshot a History purchase includes
+         *       (skewtape-history-YYYY-MM), for a year from the purchase; a
+         *       purchase refunded, or whose payment is disputed, includes none;
+         *     - on Builder and Pro, every published monthly delta
+         *       (skewtape-delta-YYYY-MM).
+         *     locked_bundles lists what a higher plan unlocks.
+         *
+         *     Call it with an API key on the Builder or Pro plan, or from the
+         *     dashboard. A key on Free or History is 403 forbidden_plan, with
+         *     error.plan builder: a History purchase downloads from the
+         *     dashboard. Calls count toward your rate limit and monthly quota as
+         *     any data call does.
+         */
+        get: operations["listBundles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/candles": {
         parameters: {
             query?: never;
@@ -32,6 +65,41 @@ export interface paths {
         get: operations["listCandles"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/downloads/{bundle}/url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Presigned download URL
+         * @description Returns a link to one file of a bundle GET /v1/bundles lists, valid
+         *     for an hour. The path goes in the body, so a path with slashes
+         *     (fills/polymarket/2026-10.parquet) needs no percent-encoding. Each
+         *     link given is logged against your account. The link carries no key:
+         *     fetch it with a plain HTTP client.
+         *
+         *     A bundle your plan or purchases do not include is 403
+         *     forbidden_plan, with error.plan naming the plan that unlocks it; an
+         *     unknown bundle, or a path its manifest does not list, is 404. A
+         *     bundle the data policy now withholds more of than when it was
+         *     published is 403 blocked, with error.block_reason_code.
+         *
+         *     Call it with an API key on the Builder or Pro plan, or from the
+         *     dashboard. A key on Free or History is 403 forbidden_plan, with
+         *     error.plan builder. Calls count toward your rate limit and monthly
+         *     quota as any data call does.
+         */
+        post: operations["postDownloadURL"];
         delete?: never;
         options?: never;
         head?: never;
@@ -100,7 +168,10 @@ export interface paths {
          *
          *     Trades: one event per fill, up to 400 a second per venue, the rest of
          *     that second in one trades_batch. A fill can arrive twice: dedupe by
-         *     (venue, tx_hash, log_index). event_spread: a matched event's
+         *     (venue, tx_hash, log_index). A trade_withdrawn names a streamed trade
+         *     (limitless, myriad, predictfun) whose block a chain reorganisation
+         *     replaced without it: drop the trade with that identity. If its transaction is mined again, it
+         *     arrives as a new trade under its new identity. event_spread: a matched event's
          *     fee-adjusted spread, at most one event per matched event every five
          *     seconds.
          *
@@ -317,6 +388,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/quote-context/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the context of a quote on one matched event
+         * @description The one Skewtape call in sk.quote: one matched event's
+         *     active members, each with the tokens of its outcomes, its outcome
+         *     map, its market's fee category and the fee row that prices it at
+         *     as_of, and the event's resolution_equal and rule_note. It carries no
+         *     book, price or probability: the SDK reads each member's book from its
+         *     venue, from the caller's machine, computes the quote there and places
+         *     nothing. Every keyed plan; each call is metered as any data call.
+         *     Missing or hidden from the plan is 404; the response never says
+         *     which.
+         */
+        get: operations["getQuoteContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/resolutions": {
         parameters: {
             query?: never;
@@ -326,8 +425,8 @@ export interface paths {
         };
         /**
          * List resolution events
-         * @description Resolution events in (venue, market_id, seq) order. Filter by venue
-         *     and created_since.
+         * @description Resolution events in (venue, market_id, seq) order. Filter by venue,
+         *     up to 100 market_id values, and created_since.
          */
         get: operations["listResolutions"];
         put?: never;
@@ -365,6 +464,33 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Bundle: {
+            description: string;
+            /** @description Files inside the bundle; path is passed to POST /v1/downloads/{bundle}/url. */
+            files: components["schemas"]["BundleFile"][];
+            id: string;
+            name: string;
+        };
+        BundleFile: {
+            /**
+             * Format: int64
+             * @description File size in bytes.
+             */
+            bytes: number;
+            /** @description Path inside the bundle (may contain slashes, e.g. fills/2026-11/...). */
+            path: string;
+            /** @description Hex-encoded SHA-256 of the file contents. */
+            sha256: string;
+        };
+        BundleList: {
+            /** @description Bundles the account can download. */
+            bundles: components["schemas"]["Bundle"][];
+            /**
+             * @description Bundles locked behind a higher plan, for the upgrade prompt.
+             *     Free always receives History and Builder entries here.
+             */
+            locked_bundles: components["schemas"]["LockedBundle"][];
+        };
         Candle: {
             /**
              * Format: double
@@ -451,6 +577,22 @@ export interface components {
             data: components["schemas"]["Candle"][];
             next_cursor: components["schemas"]["NextCursor"];
         };
+        DownloadURL: {
+            /** Format: date-time */
+            expires_at: string;
+            /**
+             * Format: uri
+             * @description Presigned https URL for one file. It is signed with
+             *     response-content-disposition=attachment and the file's base name,
+             *     so every file (Parquet, README.md, manifest.json, CHECKSUMS.sha256,
+             *     LICENSE files) downloads instead of opening in the browser tab.
+             */
+            url: string;
+        };
+        DownloadURLRequest: {
+            /** @description Path inside the bundle (may contain slashes). */
+            path: string;
+        };
         ErrorBody: {
             /**
              * @description Set on blocked: why the data policy withholds this venue's data
@@ -497,10 +639,12 @@ export interface components {
          * @description Machine-readable error code. docs_url links to its section of
          *     https://docs.skewtape.com/errors. docs_unavailable comes only from the
          *     MCP docs tools, when the server holds no docs index; the REST API
-         *     never returns it.
+         *     never returns it. lookup_rate_limited (429) is the per-address limit
+         *     on invalid API keys, apart from rate_limited so that a client does
+         *     not retry a bad key: fix the key first.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "forbidden_plan" | "blocked" | "not_found" | "invalid_request" | "rate_limited" | "quota_exceeded" | "internal" | "docs_unavailable";
+        ErrorCode: "unauthorized" | "forbidden_plan" | "blocked" | "not_found" | "invalid_request" | "rate_limited" | "lookup_rate_limited" | "quota_exceeded" | "internal" | "docs_unavailable";
         ErrorEnvelope: {
             error: components["schemas"]["ErrorBody"];
         };
@@ -649,7 +793,8 @@ export interface components {
             /**
              * Format: double
              * @description Derived convenience price equal to notional_raw divided by size_raw.
-             *     Null when the data policy withholds it (blocked is true).
+             *     The REST API does not withhold it today. It is nullable so that a
+             *     data policy rule can withhold it later, with blocked true.
              * @example 0.58
              */
             price: number | null;
@@ -700,6 +845,12 @@ export interface components {
         FillList: {
             data: components["schemas"]["Fill"][];
             next_cursor: components["schemas"]["NextCursor"];
+        };
+        LockedBundle: {
+            /** @description Short description for the upgrade prompt. */
+            description: string;
+            name: string;
+            plan: components["schemas"]["PlanId"];
         };
         Market: {
             /**
@@ -829,7 +980,7 @@ export interface components {
         };
         MatchedEvent: {
             /**
-             * @description Category of the event.
+             * @description Category of the event, from the same member as question_canonical. Null when question_canonical reads as a member's ids.
              * @example Sports
              */
             category?: string | null;
@@ -852,7 +1003,7 @@ export interface components {
              */
             method_version: string;
             /**
-             * @description Canonical question this matched event stands for.
+             * @description Canonical question this matched event stands for, in the words of a member whose text the data policy ships for this request. With no such member it reads as the first active member's venue:market_id, for example polymarket:0xabc.
              * @example Samsung Lions vs KT Wiz: First Inning Run?
              */
             question_canonical: string;
@@ -1097,6 +1248,120 @@ export interface components {
          * @enum {string}
          */
         PlanId: "free" | "history" | "builder" | "pro";
+        QuoteContext: {
+            /**
+             * Format: date-time
+             * @description When the context was built, UTC. Each member's fee row is the one in force then.
+             * @example 2026-11-14T15:00:00Z
+             */
+            as_of: string;
+            /**
+             * @description The matched event this context is for.
+             * @example st_evt_00412
+             */
+            event_id: string;
+            /** @description The event's active members, in the event's order. */
+            members: components["schemas"]["QuoteContextMember"][];
+            /**
+             * @description Canonical question the event stands for, as on the matched event. It is a member's words, or the first active member's venue:market_id (for example polymarket:0xabc) when the data policy ships no member's text for this request.
+             * @example Samsung Lions vs KT Wiz: First Inning Run?
+             */
+            question_canonical: string;
+            /**
+             * @description True only if all active members resolve identically. sk.quote
+             *     refuses a quote when it is false unless the caller allows it
+             *     (allow_rule_mismatch), and then shows rule_note.
+             * @example true
+             */
+            resolution_equal: boolean;
+            /**
+             * @description Plain-words note on rule differences.
+             * @example Both settle Yes if either team scores in the first inning of the game scheduled for 3 Nov 2026.
+             */
+            rule_note: string;
+        };
+        QuoteContextMember: {
+            /**
+             * @description Why this member's data is withheld: licence_undecided,
+             *     licence_derived_only or geo_policy. Null when blocked is false.
+             */
+            block_reason_code: string | null;
+            /**
+             * @description True when the data policy withholds some of this member venue's
+             *     data for this request: the whole venue (fee_status blocked: the
+             *     ids stay; labels, outcome map, tokens and fee do not) or its fee
+             *     category (fee_status masked: the tokens and outcome map stay, the
+             *     fee does not). sk.quote leaves out a member whose fee_status is
+             *     blocked and quotes a masked one with its fee unknown.
+             * @example false
+             */
+            blocked: boolean;
+            /** @description The fee row that prices the member's market at as_of; null unless fee_status is ok. */
+            fee: components["schemas"]["Fee"] | null;
+            /**
+             * @description The fee category that prices the member's market (markets.fee_category);
+             *     null when the market has none or the data policy withholds it.
+             * @example quadratic:1
+             */
+            fee_category: string | null;
+            /**
+             * @description How the venue charges a taker order that crosses several price
+             *     levels: on the order's totals (order: Polymarket's taker fill
+             *     carries the whole order) or on each level's fill, rounded each
+             *     (level: Kalshi rounds each trade).
+             * @example level
+             * @enum {string}
+             */
+            fee_per: "order" | "level";
+            /**
+             * @description ok: fee is the row in force for the market's fee category at as_of.
+             *     no_row: no row is in force (or the market has no fee category).
+             *     masked: the data policy withholds the fee category, which a fee
+             *     row would give back. blocked: the member is blocked. Only ok
+             *     carries a fee; sk.quote counts no fee for the others and says so.
+             * @example ok
+             * @enum {string}
+             */
+            fee_status: "ok" | "no_row" | "masked" | "blocked";
+            /**
+             * @description Venue-native market identifier of this member.
+             * @example KXKBORFI-26NOV030430SAMKTW-Y
+             */
+            market_id: string;
+            /**
+             * @description Map from this member's outcome to the event's outcome; empty when the member's venue is blocked (fee_status blocked).
+             * @example {
+             *       "no": "no",
+             *       "yes": "yes"
+             *     }
+             */
+            outcome_map: {
+                [key: string]: string;
+            };
+            /**
+             * @description Venue label for the no side. Binary markets only.
+             * @example No
+             */
+            side_no_label?: string | null;
+            /**
+             * @description Venue label for the yes side. Binary markets only.
+             * @example Yes
+             */
+            side_yes_label?: string | null;
+            /**
+             * @description The member market's outcomes with their venue token ids, whose
+             *     books sk.quote reads. An outcome's name in outcome_map is its
+             *     label, or its token_id when the market gives two outcomes the
+             *     same label. Empty when the member's venue is blocked (fee_status
+             *     blocked).
+             */
+            tokens: components["schemas"]["Outcome"][];
+            /**
+             * @description Venue key of this member market.
+             * @example kalshi
+             */
+            venue: string;
+        };
         Resolution: {
             /**
              * Format: date-time
@@ -1190,7 +1455,7 @@ export interface components {
             /** @description The rights and earliest history of each kind of data. */
             rights: components["schemas"]["VenueKindRights"][];
         };
-        /** @description How many of the venue's closed markets carry a final resolution, and when that was last counted. Null when it has not been counted yet. */
+        /** @description How many of the venue's closed markets carry a final resolution, and when that was last counted. Absent until it has been counted. */
         VenueCoverage: {
             /**
              * Format: int32
@@ -1246,6 +1511,12 @@ export interface components {
         };
         VenueList: {
             data: components["schemas"]["Venue"][];
+            /**
+             * @description The name of the data policy in force for every request:
+             *     embedded is the one the data rights page describes.
+             * @example embedded
+             */
+            geoblock_policy: string;
         };
     };
     responses: {
@@ -1320,6 +1591,23 @@ export interface components {
             };
         };
         /**
+         * @description Rate limited; Retry-After set. The per-second limit applies per server
+         *     instance, so occasional bursts above the stated rate are possible.
+         *     Monthly limits are strict.
+         */
+        RateLimited: {
+            headers: {
+                "Retry-After": components["headers"]["Retry-After"];
+                "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
+                "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                "X-Request-Id": components["headers"]["X-Request-Id"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
          * @description No valid credentials. On the data API: the X-API-Key header is
          *     missing or malformed, or names an unknown or revoked key.
          */
@@ -1364,6 +1652,34 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listBundles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bundles */
+            200: {
+                headers: {
+                    "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
+                    "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BundleList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPlan"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
     listCandles: {
         parameters: {
             query: {
@@ -1431,6 +1747,9 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {
@@ -1444,6 +1763,42 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            500: components["responses"]["Internal"];
+        };
+    };
+    postDownloadURL: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Bundle id or slug. */
+                bundle: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloadURLRequest"];
+            };
+        };
+        responses: {
+            /** @description Download URL */
+            200: {
+                headers: {
+                    "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
+                    "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadURL"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
         };
     };
@@ -1467,12 +1822,17 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
-            /** @description The server is restarting; connect again. */
+            /**
+             * @description The server is restarting; connect again. The body is the error
+             *     envelope, code internal, as for every error the server answers.
+             */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
         };
     };
@@ -1519,6 +1879,9 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {
@@ -1604,6 +1967,9 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {
@@ -1667,6 +2033,9 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {
@@ -1715,6 +2084,9 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {
@@ -1779,6 +2151,9 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {
@@ -1826,6 +2201,9 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {
@@ -1887,6 +2265,9 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {
@@ -1934,6 +2315,59 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
+             */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["Retry-After"];
+                    "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
+                    "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            500: components["responses"]["Internal"];
+        };
+    };
+    getQuoteContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quote context */
+            200: {
+                headers: {
+                    "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
+                    "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteContext"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPlan"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description rate_limited: wait the Retry-After seconds, then send again.
+             *     quota_exceeded: the month's calls are used; error.resets_at says
+             *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {
@@ -1955,6 +2389,8 @@ export interface operations {
             query?: {
                 /** @description Restrict to one venue, by its key. */
                 venue?: string;
+                /** @description Restrict to these market ids (at most 100). */
+                market_id?: string[];
                 /** @description Only events created at or after this UTC time. */
                 created_since?: string;
                 /**
@@ -1995,6 +2431,9 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {
@@ -2039,6 +2478,9 @@ export interface operations {
              * @description rate_limited: wait the Retry-After seconds, then send again.
              *     quota_exceeded: the month's calls are used; error.resets_at says
              *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
              */
             429: {
                 headers: {

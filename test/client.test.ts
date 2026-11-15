@@ -230,6 +230,26 @@ test("a quota_exceeded 429 is thrown at once, with resets_at and upgrade_url", a
   assert.deepEqual(sleeps, [1, 1, 1]);
 });
 
+test("a lookup_rate_limited 429 is an AuthenticationError thrown at once", async () => {
+  const api = new MockAPI();
+  const sleeps: number[] = [];
+  const sk = client(api, sleeps);
+  api.errors["/v1/venues"] = [429, { error: { code: "lookup_rate_limited", message: "Too many invalid API keys from this address.", docs_url: "https://docs.skewtape.com/errors#lookup_rate_limited", request_id: "req_lk" } }];
+  await assert.rejects(sk.venues(), (err: unknown) => err instanceof AuthenticationError && err.code === "lookup_rate_limited");
+  assert.deepEqual(sleeps, []);
+  assert.equal(api.to("/v1/venues").length, 1);
+});
+
+test("a 429 with a code this version does not know is thrown at once", async () => {
+  const api = new MockAPI();
+  const sleeps: number[] = [];
+  const sk = client(api, sleeps);
+  api.errors["/v1/venues"] = [429, { error: { code: "slow_down_later", message: "A new kind of 429.", docs_url: "", request_id: "req_new" } }];
+  await assert.rejects(sk.venues(), (err: unknown) => err instanceof RateLimitError && err.code === "slow_down_later");
+  assert.deepEqual(sleeps, []);
+  assert.equal(api.to("/v1/venues").length, 1);
+});
+
 test("a request past the timeout is a SkewtapeError; every request carries an abort handle", async () => {
   const hanging: typeof fetch = (_input, init) =>
     new Promise((_resolve, reject) => {

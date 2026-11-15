@@ -1,19 +1,37 @@
 /**
  * The facade: sk.markets, sk.events (and sk.events.get), sk.pairs, sk.fills,
- * sk.candles, sk.resolutions, sk.fees, sk.venues and sk.download, over the
- * openapi-fetch client typed by the generated schema. Lists come back as a
- * Paginated: iterate (for await) for every item across pages, .pages() for
- * the pages themselves, .first() for the first item. A 429 rate_limited is
- * retried with the server's Retry-After; every other error, a quota_exceeded
- * 429 included, is a SkewtapeError with the envelope's fields, thrown at once.
+ * sk.candles, sk.resolutions, sk.fees, sk.venues, sk.download and sk.quote
+ * (quote.ts), over the openapi-fetch client typed by the generated schema.
+ * Lists come back as a Paginated: iterate (for await) for every item across
+ * pages, .pages() for the pages themselves, .first() for the first item. A 429
+ * rate_limited is retried with the server's Retry-After; every other error, a
+ * quota_exceeded 429 included, is a SkewtapeError with the envelope's fields,
+ * thrown at once.
+ * sk.kalshi() is the optional live Kalshi client (./kalshi.ts), apart from
+ * the API. sk.route builds an unsigned order with the developer's own code
+ * (./route.ts) and sk.geoblock asks a venue's own geoblock check
+ * (./geoblock.ts); neither sends the API key.
  */
+
+import { resolve, sep } from "node:path";
 
 import createOpenapiClient from "openapi-fetch";
 
-import { downloadFile, verifyChecksums, type DownloadOptions } from "./download.js";
+import { CANDLE_MICROS, runBacktest, settledAt, type BacktestResult, type Trade } from "./backtest.js";
+import { downloadFile, holds, verifyChecksums, type DownloadOptions } from "./download.js";
 import { ConfigurationError, NotFoundError, SkewtapeError, errorFromResponse, retryAfterSeconds } from "./errors.js";
+import { geoblock } from "./geoblock.js";
+import { route } from "./route.js";
 import type { components, paths } from "./generated/schema.js";
+import { parseMicros } from "./exact.js";
+import type { FeeRowInput } from "./fees.js";
+import { Kalshi, type KalshiOptions } from "./kalshi.js";
+import { Paginated, type Page } from "./paginated.js";
+import { quoteFromContext, type QuoteContext, type QuoteOptions } from "./quote.js";
+import type { QuoteResult } from "./quote-math.js";
 import { VERSION } from "./version.js";
+
+export { Paginated, type Page } from "./paginated.js";
 
 export const DEFAULT_BASE_URL = "https://api.skewtape.com";
 export const ENV_API_KEY = "SKEWTAPE_API_KEY";
@@ -27,54 +45,19 @@ export type Candle = Schemas["Candle"];
 export type Resolution = Schemas["Resolution"];
 export type Fee = Schemas["Fee"];
 export type Venue = Schemas["Venue"];
+export type Bundle = Schemas["Bundle"];
+export type BundleFile = Schemas["BundleFile"];
+export type DownloadURL = Schemas["DownloadURL"];
+
+/** Options of sk.download.bundle: the plain fetch for the files, and progress per file. */
+export interface BundleDownloadOptions {
+  /** The fetch for the files (the global one by default). The file host never sees the API key. */
+  fetch?: typeof fetch | undefined;
+  /** Called after each chunk with the file's path, the bytes so far and its size. */
+  onProgress?: ((path: string, done: number, total: number | undefined) => void) | undefined;
+}
 
 type Query<P extends keyof paths> = paths[P] extends { get: { parameters: { query?: infer Q } } } ? NonNullable<Q> : never;
-
-/** One page of a list: its items and the cursor of the next page, null on the last. */
-export interface Page<T> {
-  items: T[];
-  nextCursor: string | null;
-}
-
-/**
- * A list the API pages: for await yields every item, fetching each page as
- * the one before runs out. Nothing is fetched until it is iterated.
- */
-export class Paginated<T> implements AsyncIterable<T> {
-  constructor(
-    private readonly fetchPage: (cursor?: string) => Promise<Page<T>>,
-    private readonly keep?: (item: T) => boolean,
-  ) {}
-
-  /** The pages as the API returns them; a client-side filter (markets resolved, pairs) applies to each. */
-  async *pages(): AsyncGenerator<Page<T>, void, undefined> {
-    let cursor: string | undefined;
-    for (;;) {
-      let page = await this.fetchPage(cursor);
-      if (this.keep) page = { items: page.items.filter(this.keep), nextCursor: page.nextCursor };
-      yield page;
-      if (!page.nextCursor) return;
-      cursor = page.nextCursor;
-    }
-  }
-
-  async *[Symbol.asyncIterator](): AsyncGenerator<T, void, undefined> {
-    for await (const page of this.pages()) yield* page.items;
-  }
-
-  /** The first item, or undefined when there is none. */
-  async first(): Promise<T | undefined> {
-    for await (const item of this) return item;
-    return undefined;
-  }
-
-  /** Every item, in one array. */
-  async toArray(): Promise<T[]> {
-    const out: T[] = [];
-    for await (const item of this) out.push(item);
-    return out;
-  }
-}
 
 export interface SkewtapeOptions {
   /** The API key; SKEWTAPE_API_KEY when left out. */
@@ -136,6 +119,8 @@ export interface CandlesOptions {
 
 export interface ResolutionsOptions {
   venue?: string;
+  /** Up to 100 market ids. */
+  marketId?: string[];
   createdSince?: Date | string;
   limit?: number;
 }
@@ -143,6 +128,48 @@ export interface ResolutionsOptions {
 export interface FeesOptions {
   venue?: string;
   limit?: number;
+}
+
+/**
+ * Options of sk.backtest: asOf (now by default), the history that prices
+ * trades without a price and marks open positions (fills by default, Builder
+ * and Pro; candles at candleRes, 1h by default, any size on Builder and Pro
+ * and Polymarket 1d only on Free and History; none), the window looked back
+ * before each such time (a day by default), voidPayout and onMissingFee as
+ * in runBacktest, and any of the inputs to use instead of fetching them.
+ */
+export interface SkBacktestOptions {
+  asOf?: Date | string;
+  history?: "fills" | "candles" | "none";
+  candleRes?: "1m" | "1h" | "1d";
+  lookbackSeconds?: number;
+  voidPayout?: string | number;
+  onMissingFee?: "error" | "zero";
+  fees?: Iterable<FeeRowInput>;
+  markets?: Iterable<Record<string, unknown>>;
+  resolutions?: Iterable<Record<string, unknown>>;
+  fills?: Iterable<Record<string, unknown>>;
+  candles?: Iterable<Record<string, unknown>>;
+}
+
+/**
+ * The windows [t - lookback, t + 1 ms) up to each time (microseconds), as the
+ * API's exclusive to reads them: dateOf drops the microseconds, so the next
+ * millisecond keeps a row at t itself in. Overlapping ones merged.
+ */
+function windows(times: bigint[], lookback: bigint): Array<[bigint, bigint]> {
+  const spans = times.map((t): [bigint, bigint] => [t - lookback, t + 1000n]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const merged: Array<[bigint, bigint]> = [];
+  for (const [start, end] of spans) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = end > last[1] ? end : last[1];
+    else merged.push([start, end]);
+  }
+  return merged;
+}
+
+function dateOf(micros: bigint): Date {
+  return new Date(Number(micros / 1000n));
 }
 
 function iso(v: Date | string | undefined): string | undefined {
@@ -325,10 +352,16 @@ export class Skewtape {
     });
   }
 
-  /** sk.resolutions({venue, createdSince}) lists resolution events. */
+  /** sk.resolutions({venue, marketId, createdSince}) lists resolution events, of up to 100 markets when marketId is given. */
   resolutions(options: ResolutionsOptions = {}): Paginated<Resolution> {
     return new Paginated(async (cursor) => {
-      const query: Query<"/v1/resolutions"> = { venue: options.venue, created_since: iso(options.createdSince), limit: options.limit ?? 100, cursor };
+      const query: Query<"/v1/resolutions"> = {
+        venue: options.venue,
+        market_id: options.marketId,
+        created_since: iso(options.createdSince),
+        limit: options.limit ?? 100,
+        cursor,
+      };
       const data = await this.call(() => this.api.GET("/v1/resolutions", { params: { query } }));
       return { items: data.data, nextCursor: data.next_cursor ?? null };
     });
@@ -349,14 +382,193 @@ export class Skewtape {
     return data.data;
   }
 
+  /** sk.quoteContext(eventId) reads a matched event's quote context: its active members' tokens, outcome maps and fee rows (one metered data call). */
+  quoteContext(eventId: string): Promise<QuoteContext> {
+    return this.call(() => this.api.GET("/v1/quote-context/{event_id}", { params: { path: { event_id: eventId } } }));
+  }
+
   /**
-   * sk.download(url, dest, {sha256}) fetches a bundle file, resuming a partial
-   * download and checking its sha256, through a plain fetch so the file host
-   * never sees the API key; sk.download.verify(folder) checks a bundle folder
-   * against its CHECKSUMS.sha256.
+   * sk.quote(eventId, {outcome, side, size}) is the best venue, or split
+   * across venues, for size contracts of one outcome once each venue's taker
+   * fee is counted, in micro-units: the plan and its legs, every reachable
+   * venue alone, the members left out and why, and warnings (rule_mismatch,
+   * fee_unknown, partial). One call to Skewtape for the context; the books
+   * are read from each venue with a plain fetch that never carries the key.
+   * It places nothing. A rule mismatch throws RuleMismatchError unless
+   * allowRuleMismatch; no readable book throws VenueUnreachableError.
+   */
+  async quote(eventId: string, options: QuoteOptions): Promise<QuoteResult> {
+    return quoteFromContext(await this.quoteContext(eventId), options);
+  }
+
+  /**
+   * sk.backtest(trades, {asOf}) replays trades the caller supplies and gives
+   * their fee-aware P&L (runBacktest, which this feeds). It is arithmetic on
+   * history: it forecasts nothing, suggests no trade and optimises nothing.
+   * Unless passed in, it reads the fee rows of the trades' venues, their
+   * markets and those markets' resolution events (a request per 100
+   * markets), and the history window up to each trade without a price, and
+   * up to asOf for a market its resolutions do not settle by then, per
+   * market. A candle window starts a candle earlier, since a candle prices a
+   * time once it has ended. A backtest whose trades have prices and whose
+   * markets are settled reads no history. A window with no row at or before
+   * a trade's time is a BacktestError price_missing: widen lookbackSeconds
+   * or give the price.
+   */
+  async backtest(trades: Iterable<Trade>, options: SkBacktestOptions = {}): Promise<BacktestResult> {
+    const history = options.history ?? "fills";
+    if (history !== "fills" && history !== "candles" && history !== "none") throw new ConfigurationError(`history is fills, candles or none, not ${String(history)}`);
+    const candleRes = options.candleRes ?? "1h";
+    if (candleRes !== "1m" && candleRes !== "1h" && candleRes !== "1d") throw new ConfigurationError(`candleRes is 1m, 1h or 1d, not ${String(candleRes)}`);
+    const list = [...trades];
+    const asOf = options.asOf ?? new Date();
+    const asOfMicros = parseMicros(asOf, "asOf");
+    const lookback = BigInt(Math.round((options.lookbackSeconds ?? 86_400) * 1e6));
+    const byVenue = new Map<string, string[]>();
+    for (const t of list) {
+      const ids = byVenue.get(t.venue) ?? [];
+      if (!ids.includes(t.market_id)) ids.push(t.market_id);
+      byVenue.set(t.venue, ids);
+    }
+    let fees = options.fees;
+    if (fees === undefined) {
+      const rows: FeeRowInput[] = [];
+      for (const venue of byVenue.keys()) rows.push(...((await this.fees({ venue }).toArray()) as unknown as FeeRowInput[]));
+      fees = rows;
+    }
+    let markets = options.markets ? [...options.markets] : undefined;
+    if (markets === undefined) {
+      markets = [];
+      for (const [venue, ids] of byVenue) {
+        for (let start = 0; start < ids.length; start += 100) {
+          markets.push(...((await this.markets({ venue, marketId: ids.slice(start, start + 100) }).toArray()) as unknown as Array<Record<string, unknown>>));
+        }
+      }
+    }
+    let resolutions = options.resolutions;
+    if (resolutions === undefined) {
+      const rows: Array<Record<string, unknown>> = [];
+      for (const [venue, ids] of byVenue) {
+        for (let start = 0; start < ids.length; start += 100) {
+          rows.push(...((await this.resolutions({ venue, marketId: ids.slice(start, start + 100), limit: 1000 }).toArray()) as unknown as Array<Record<string, unknown>>));
+        }
+      }
+      resolutions = rows;
+    }
+    const resolutionRows = [...resolutions];
+    let fills = options.fills;
+    let candles = options.candles;
+    if (history !== "none" && (history === "fills" ? fills : candles) === undefined) {
+      const rows: Array<Record<string, unknown>> = [];
+      const bucket = history === "candles" ? CANDLE_MICROS[candleRes]! : 0n;
+      for (const [venue, ids] of byVenue) {
+        for (const marketId of ids) {
+          const times = list
+            .filter((t) => t.venue === venue && t.market_id === marketId && (t.price === undefined || t.price === null) && (t.notional_raw === undefined || t.notional_raw === null))
+            .map((t) => parseMicros(t.ts, "trade ts"));
+          const own = resolutionRows.filter((r) => r.venue === venue && r.market_id === marketId);
+          if (!settledAt(own, asOf)) times.push(asOfMicros);
+          for (const [since, until] of windows(times, lookback + bucket)) {
+            const page =
+              history === "fills"
+                ? await this.fills({ venue, marketId, since: dateOf(since), until: dateOf(until) }).toArray()
+                : await this.candles({ res: candleRes, venue, marketId, since: dateOf(since), until: dateOf(until) }).toArray();
+            rows.push(...(page as unknown as Array<Record<string, unknown>>));
+          }
+        }
+      }
+      if (history === "fills") fills = rows;
+      else candles = rows;
+    }
+    return runBacktest(list, {
+      asOf,
+      fees,
+      markets,
+      resolutions: resolutionRows,
+      fills: fills ?? [],
+      candles: candles ?? [],
+      prefer: history === "candles" ? "candles" : "fills",
+      ...(options.voidPayout !== undefined ? { voidPayout: options.voidPayout } : {}),
+      ...(options.onMissingFee !== undefined ? { onMissingFee: options.onMissingFee } : {}),
+    });
+  }
+
+  /**
+   * sk.kalshi() is the optional live Kalshi client, under the user's own
+   * Kalshi membership ({accessKey, privateKey} sign its calls; without them
+   * they are public requests). It calls Kalshi's host from this machine and
+   * shares nothing with this client, not the API key: Skewtape's Kalshi data
+   * ships from sk.markets, sk.fills, sk.candles and sk.resolutions, under the
+   * Kalshi data licence; this is a reading of the live venue beside it.
+   */
+  kalshi(options: KalshiOptions = {}): Kalshi {
+    return new Kalshi(options);
+  }
+
+  /** sk.route: an unsigned order with your own code or fee (route.ts); it sends nothing, the API key included. */
+  readonly route = route;
+  /** sk.geoblock: the venues' own checks (geoblock.ts); they never send the API key. */
+  readonly geoblock = geoblock;
+
+  /**
+   * The History snapshot and the monthly deltas, file by file, with an API key
+   * on the Builder or Pro plan (a History purchase downloads from the
+   * dashboard; a key on Free or History is a ForbiddenPlanError naming
+   * builder):
+   * - sk.download.bundles() lists the bundles the account may download, each
+   *   with its files' paths, sizes and sha256 (GET /v1/bundles);
+   * - sk.download.url(bundle, path) is a file's link, valid for an hour and
+   *   logged against the account (POST /v1/downloads/{bundle}/url);
+   * - sk.download.file(bundle, path, dest) fetches that link to dest, resuming
+   *   a partial download and checking the sha256;
+   * - sk.download.bundle(bundle, folder) does that for every file, skipping
+   *   those already there, then checks the folder against its
+   *   CHECKSUMS.sha256;
+   * - sk.download(url, dest, {sha256}) fetches a link already in hand, such as
+   *   one the dashboard gave, and sk.download.verify(folder) checks a folder.
+   * A link carries no key: files are fetched with a plain fetch (options.fetch
+   * to pass one), so the file host never sees the API key.
    */
   readonly download = Object.assign(
     (url: string, dest: string, options: DownloadOptions = {}): Promise<string> => downloadFile(url, dest, options),
-    { verify: (folder: string): Promise<string[]> => verifyChecksums(folder) },
+    {
+      verify: (folder: string): Promise<string[]> => verifyChecksums(folder),
+      bundles: async (): Promise<Bundle[]> => (await this.call(() => this.api.GET("/v1/bundles"))).bundles,
+      url: (bundle: string, path: string): Promise<DownloadURL> =>
+        this.call(() => this.api.POST("/v1/downloads/{bundle}/url", { params: { path: { bundle } }, body: { path } })),
+      file: async (bundle: string, path: string, dest: string, options: DownloadOptions = {}): Promise<string> => {
+        const sha256 = options.sha256 ?? (await this.bundleFile(bundle, path)).sha256;
+        if (await holds(dest, sha256)) return dest;
+        const link = await this.download.url(bundle, path);
+        return downloadFile(link.url, dest, { ...options, sha256 });
+      },
+      bundle: async (bundle: string, folder: string, options: BundleDownloadOptions = {}): Promise<string> => {
+        const root = resolve(folder);
+        for (const f of (await this.findBundle(bundle)).files) {
+          const dest = resolve(root, f.path);
+          if (!dest.startsWith(root + sep)) throw new SkewtapeError(`${bundle} lists ${f.path}, a path outside the folder`);
+          const progress = options.onProgress;
+          await this.download.file(bundle, f.path, dest, {
+            sha256: f.sha256,
+            fetch: options.fetch,
+            onProgress: progress && ((done, total) => progress(f.path, done, total)),
+          });
+        }
+        await verifyChecksums(root);
+        return root;
+      },
+    },
   );
+
+  private async findBundle(bundle: string): Promise<Bundle> {
+    const found = (await this.download.bundles()).find((b) => b.id === bundle);
+    if (!found) throw new NotFoundError(`${bundle} is not among the bundles this account may download`, { status: 404 });
+    return found;
+  }
+
+  private async bundleFile(bundle: string, path: string): Promise<BundleFile> {
+    const found = (await this.findBundle(bundle)).files.find((f) => f.path === path);
+    if (!found) throw new NotFoundError(`${bundle} lists no file ${path}`, { status: 404 });
+    return found;
+  }
 }

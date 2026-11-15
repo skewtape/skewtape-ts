@@ -1,9 +1,10 @@
 /**
  * Files from a bundle: a download that resumes and checks its sha256, and the
  * check of a whole folder against its CHECKSUMS.sha256. The History snapshot
- * and the sample ship behind links that work for an hour; the dashboard hands
- * them out today, and an API-key route for them is a decision still open, so
- * this module takes a URL, not a bundle name.
+ * and the monthly deltas ship behind links that work for an hour: a Builder or
+ * Pro key asks for them (sk.download.file and sk.download.bundle, through POST
+ * /v1/downloads/{bundle}/url), and the dashboard hands them out too. This
+ * module takes the link itself.
  */
 
 import { createHash } from "node:crypto";
@@ -38,6 +39,14 @@ async function sizeOf(path: string): Promise<number> {
   }
 }
 
+// The file's size from a 416's Content-Range header, "bytes */N".
+function unsatisfiedTotal(resp: Response): number | undefined {
+  const range = resp.headers.get("content-range") ?? "";
+  if (!range.startsWith("bytes */")) return undefined;
+  const n = Number(range.slice("bytes */".length));
+  return Number.isFinite(n) ? n : undefined;
+}
+
 function totalSize(resp: Response, have: number): number | undefined {
   const range = resp.headers.get("content-range");
   if (range && range.includes("/")) {
@@ -50,6 +59,11 @@ function totalSize(resp: Response, have: number): number | undefined {
     return Number.isFinite(n) ? have + n : undefined;
   }
   return undefined;
+}
+
+/** Whether dest already holds the file whose sha256 (hex) is given. */
+export async function holds(dest: string, sha256: string): Promise<boolean> {
+  return (await exists(dest)) && (await sha256Of(dest)) === sha256.toLowerCase();
 }
 
 /**
@@ -66,13 +80,20 @@ export async function downloadFile(url: string, dest: string, options: DownloadO
   await mkdir(dirname(dest), { recursive: true });
   const part = `${dest}.part`;
   let have = await sizeOf(part);
-  const resp = await fetchFn(url, { headers: have ? { Range: `bytes=${have}-` } : {} });
-  // 416 on a resume: the .part is already the whole file (a crash after the last write), nothing left to read.
-  const complete = have > 0 && resp.status === 416;
-  if (have && resp.status === 200) have = 0; // the server ignored the range: start over
-  else if (have && !complete && resp.status !== 206) throw new SkewtapeError(`download ${url}: HTTP ${resp.status} on resume`, { status: resp.status });
-  else if (!have && resp.status !== 200) throw new SkewtapeError(`download ${url}: HTTP ${resp.status}`, { status: resp.status });
-  if (!complete) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const resp = await fetchFn(url, { headers: have ? { Range: `bytes=${have}-` } : {} });
+    if (have && resp.status === 416) {
+      // 416 on a resume: the .part is whole when the file's size (Content-Range: bytes */N)
+      // is what it holds; otherwise it is longer than the file or another file's, so start over.
+      await resp.body?.cancel();
+      if (unsatisfiedTotal(resp) === have) break;
+      await unlink(part).catch(() => undefined);
+      have = 0;
+      continue;
+    }
+    if (have && resp.status === 200) have = 0; // the server ignored the range: start over
+    else if (have && resp.status !== 206) throw new SkewtapeError(`download ${url}: HTTP ${resp.status} on resume`, { status: resp.status });
+    else if (!have && resp.status !== 200) throw new SkewtapeError(`download ${url}: HTTP ${resp.status}`, { status: resp.status });
     if (!resp.body) throw new SkewtapeError(`download ${url}: no body`, { status: resp.status });
     const total = totalSize(resp, have);
     let done = have;
@@ -82,6 +103,7 @@ export async function downloadFile(url: string, dest: string, options: DownloadO
       progress?.(done, total);
     }));
     await pipeline(counted, createWriteStream(part, { flags: have ? "a" : "w" }));
+    break;
   }
   if (expected) {
     const actual = await sha256Of(part);

@@ -1,0 +1,121 @@
+# Publish skewtape to npm on the vX.Y.Z tag that tape's release pushes here
+# (tape's release-sdks.yml and scripts/sdk-release.sh), by trusted
+# publishing: no token is stored anywhere. npm trusts this workflow file, in
+# this repository, in the npm environment; it needs npm 11.5.1 or later and
+# Node 22.14 or later, so the publish job pins npm 11.21.1 on Node 24. The
+# build job tests, builds and packs with no token in reach; only the publish
+# job may ask GitHub for the OIDC token, and it publishes that tarball
+# running none of the package's scripts. This file is kept in the tape
+# repository (sdk/ts/.github/workflows) and mirrored here by each release:
+# change it there.
+#
+# TODO(decision): Olivier adds the trusted publisher on npmjs.com (owner
+# skewtape, repository skewtape-ts, workflow publish.yml, environment npm,
+# allowing npm publish), and decides the package name. The licence is MIT
+# (LICENSE, mirrored with the package; npm packs it whatever "files" says).
+
+name: publish
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: test, build and pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      # The release sets package.json's version from the same X.Y.Z it tags.
+      - name: The tag is the package's version
+        run: |
+          set -euo pipefail
+          want="${GITHUB_REF_NAME#v}"
+          got="$(node -p 'require("./package.json").version')"
+          if [ "${got}" != "${want}" ]; then
+            echo "::error::the tag is ${GITHUB_REF_NAME} but package.json says ${got}"
+            exit 1
+          fi
+
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Pack
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir -p pkg
+          tarball="$(npm pack --ignore-scripts --pack-destination pkg | tail -n 1)"
+          test -f "pkg/${tarball}"
+          echo "tarball=${tarball}" >> "$GITHUB_OUTPUT"
+
+      # The tarball that is published, installed into a new project: require
+      # and import each load their own build and type-check.
+      - name: Load the tarball both ways
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: node scripts/pack-check.mjs "pkg/${TARBALL}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg
+          path: pkg/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish to npm
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/skewtape
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pkg
+          path: pkg/
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: npm 11.21.1 (trusted publishing needs 11.5.1 or later)
+        run: npm install --global --ignore-scripts npm@11.21.1
+
+      # npm adds provenance itself under trusted publishing, but only from a
+      # public repository: until this one is public it publishes without.
+      - name: Publish
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+          NPM_CONFIG_PROVENANCE: ${{ !github.event.repository.private }}
+        run: npm publish "pkg/${TARBALL}" --ignore-scripts --access public

@@ -12,7 +12,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { Skewtape } from "../src/index.js";
+import { Skewtape, type MatchedEvent } from "../src/index.js";
+import { KalshiMock } from "./kalshi_mock.js";
 import { golden, MockAPI, params } from "./mock.js";
 
 const HERE = fileURLToPath(import.meta.url);
@@ -46,9 +47,131 @@ function trimBlank(lines: string[]): string[] {
   return out;
 }
 
+function kalshiBlock(): string[] {
+  const blocks = [...readFileSync(README, "utf8").matchAll(/```ts\n([\s\S]*?)\n```/g)].map((m) => m[1]!).filter((b) => b.includes("sk.kalshi("));
+  assert.equal(blocks.length, 1, "the README has one Kalshi block");
+  return trimBlank(blocks[0]!.split("\n"));
+}
+
+function heldLines(start: string, end: string): string[] {
+  const lines = readFileSync(HERE, "utf8").split("\n");
+  const a = lines.findIndex((l) => l.trim() === start);
+  const b = lines.findIndex((l) => l.trim() === end);
+  assert.ok(a >= 0 && b > a);
+  const body = trimBlank(lines.slice(a + 1, b));
+  const indent = Math.min(...body.filter((l) => l.trim() !== "").map((l) => l.length - l.trimStart().length));
+  return body.map((l) => l.slice(Math.min(indent, l.length - l.trimStart().length)));
+}
+
+test("the README Kalshi block is the block below, and it runs against the mocks", async () => {
+  assert.deepEqual(heldLines("// KALSHI-START", "// KALSHI-END"), kalshiBlock(), "the README's Kalshi block and this test hold the same lines");
+  const api = new MockAPI();
+  const kalshiApi = new KalshiMock();
+  const sk = new Skewtape({ apiKey: "st_test_key", fetch: api.fetch });
+  const since = new Date("2026-11-02T00:00:00Z");
+  const savedFetch = globalThis.fetch;
+  const savedLog = console.log;
+  globalThis.fetch = (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    return new URL(url).hostname === "external-api.kalshi.com" ? kalshiApi.fetch(input, init) : api.fetch(input, init);
+  };
+  console.log = () => undefined;
+  let sticksSeen = 0;
+  try {
+    // KALSHI-START
+    const kalshi = sk.kalshi(); // public requests; with your own key: sk.kalshi({ accessKey: keyId, privateKey: pem })
+
+    // The live Kalshi markets of a matched event, found by the ticker its kalshi
+    // and kalshi_dflow members share.
+    const event = await sk.events.get("st_evt_00412");
+    for (const market of await kalshi.marketsFor(event)) {
+      console.log(market.ticker, market.status, market.yes_bid_dollars, market.yes_ask_dollars);
+    }
+
+    const book = await kalshi.orderbook("KXKBORFI-26NOV030430SAMKTW-Y", { depth: 5 });
+    console.log(book.best_yes_bid, book.best_no_bid);
+
+    for await (const trade of kalshi.trades({ ticker: "KXKBORFI-26NOV030430SAMKTW-Y", since })) {
+      console.log(trade.created_time, trade.taker_outcome_side, trade.yes_price_dollars, trade.count_fp);
+    }
+
+    const sticks = await kalshi.candlesticks("KXKBORFI-26NOV030430SAMKTW-Y", { period: "1h", since });
+    // KALSHI-END
+    sticksSeen = sticks.length;
+  } finally {
+    globalThis.fetch = savedFetch;
+    console.log = savedLog;
+  }
+  const member = golden<MatchedEvent>("matched_event").members[0]!.market_id;
+  const paths = kalshiApi.requests.map((r) => new URL(r.url).pathname);
+  assert.deepEqual(kalshiApi.hosts(), new Set(["external-api.kalshi.com"]));
+  assert.ok(paths.includes("/trade-api/v2/markets"));
+  assert.ok(paths.includes(`/trade-api/v2/markets/${member}/orderbook`));
+  assert.ok(paths.includes("/trade-api/v2/markets/trades"));
+  assert.ok(paths.includes(`/trade-api/v2/series/${member.split("-", 1)[0]}/markets/${member}/candlesticks`));
+  assert.ok(sticksSeen > 0);
+  assert.ok(kalshiApi.requests.every((r) => r.headers.get("x-api-key") === null));
+});
+
+function backtestBlock(): string[] {
+  const blocks = [...readFileSync(README, "utf8").matchAll(/```ts\n([\s\S]*?)\n```/g)].map((m) => m[1]!).filter((b) => b.includes("sk.backtest("));
+  assert.equal(blocks.length, 1, "the README has one backtest block");
+  return trimBlank(blocks[0]!.split("\n"));
+}
+
+const KALSHI_ROW = {
+  category: "quadratic:1",
+  effective_from: "2026-07-07T00:00:00Z",
+  effective_to: null,
+  formula: "quadratic",
+  maker_rebate_params: {},
+  min_fee_micros: null,
+  rounding: "up",
+  schema_version: "1.0.0",
+  source_url: "https://kalshi.com/docs/kalshi-fee-schedule.pdf",
+  taker_params: { rate_micros: 70000, round_step_micros: 1 },
+  venue: "kalshi",
+};
+
+test("the README backtest is the block below, and it runs against the mock", async () => {
+  assert.deepEqual(heldLines("// BACKTEST-START", "// BACKTEST-END"), backtestBlock(), "the README's backtest block and this test hold the same lines");
+  const api = new MockAPI();
+  api.pages["/v1/fees"] = [{ data: [KALSHI_ROW], next_cursor: null }];
+  const sk = new Skewtape({ apiKey: "st_test_key", fetch: api.fetch });
+  const printed: unknown[][] = [];
+  const log = console.log;
+  console.log = (...args: unknown[]) => {
+    printed.push(args);
+  };
+  try {
+    // BACKTEST-START
+    // Two trades on a real Kalshi market that resolved yes on 3 Nov 2026; the prices are illustrative, not the market's.
+    const result = await sk.backtest(
+      [
+        { venue: "kalshi", market_id: "KXKBORFI-26NOV030430SAMKTW-Y", token_id: "yes", side: "buy", ts: "2026-11-02T10:00:00Z", size: "100", price: "0.40" },
+        { venue: "kalshi", market_id: "KXKBORFI-26NOV030430SAMKTW-Y", token_id: "yes", side: "sell", ts: "2026-11-02T20:00:00Z", size: "30", price: "0.62" },
+      ],
+      { asOf: "2026-11-04T00:00:00Z" },
+    );
+    console.log(result.totals.pnl_raw, result.totals.pnl_before_fees_raw, result.totals.fees_raw, result.totals.decimals);
+    for (const position of result.positions) console.log(position.token_id, position.status, position.outcome, position.pnl_raw);
+    // BACKTEST-END
+  } finally {
+    console.log = log;
+  }
+  // At 6 decimals: fees 1.68 and 0.49476; 70 shares worth 1 each after the yes resolution.
+  assert.deepEqual(printed[0], [46_425_240n, 48_600_000n, 2_174_760n, 6]);
+  assert.deepEqual(printed[1], ["yes", "resolved", "yes", 46_425_240n]);
+  assert.equal(api.to("/v1/fills").length + api.to("/v1/candles").length, 0, "priced trades on a resolved market read no history: the example runs on Free and History");
+});
+
 test("the README quickstart is the block below, and it runs against the mock", async () => {
   assert.deepEqual(testBlock(), readmeBlock(), "the README's quickstart and this test hold the same lines");
   const api = new MockAPI();
+  // Markets on two pages: the quickstart reads the first only (launch-gaps
+  // review, #6), one call against a Free plan's monthly calls.
+  const markets = golden<{ data: unknown[] }>("markets").data;
+  api.pages["/v1/markets"] = [{ data: markets, next_cursor: "page2" }, { _cursor: "page2", data: markets, next_cursor: null }];
   const sk = new Skewtape({ apiKey: "st_test_key", fetch: api.fetch });
   const printed: unknown[][] = [];
   const log = console.log;
@@ -67,8 +190,10 @@ test("the README quickstart is the block below, and it runs against the mock", a
 
     const event = await sk.events.get("st_evt_00412");
 
-    // Markets of one venue; lists page themselves, iterate for every item.
-    for await (const market of sk.markets({ venue: "kalshi" })) {
+    // Markets of one venue. Iterating a list reads every page, one call each
+    // against your plan's monthly calls, so this reads the first page only.
+    const first = await sk.markets({ venue: "kalshi" }).pages().next();
+    for (const market of first.done ? [] : first.value.items) {
       console.log(market.market_id, market.status, market.fee_category);
     }
 
@@ -93,6 +218,7 @@ test("the README quickstart is the block below, and it runs against the mock", a
   for (const path of ["/v1/venues", "/v1/matched_events", "/v1/matched_events/st_evt_00412", "/v1/markets", "/v1/fills"]) {
     assert.ok(paths.includes(path), `the quickstart calls ${path}`);
   }
+  assert.equal(api.to("/v1/markets").length, 1, "one page of markets, not every page");
   const fills = api.to("/v1/fills")[0]!;
   assert.ok(params(fills).get("from")!.startsWith("2026-11-02T00:00:00"), "the fills window is the docs' dated one");
   assert.ok(params(fills).get("to")!.startsWith("2026-11-03T00:00:00"));

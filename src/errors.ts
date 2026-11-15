@@ -51,11 +51,19 @@ export class SkewtapeError extends Error {
   }
 }
 
+/** An order route() refuses to build (route.ts, route-hyperliquid.ts). Nothing was signed or sent. */
+export class RouteError extends SkewtapeError {
+  constructor(message: string) {
+    super(message);
+    this.name = "RouteError";
+  }
+}
+
 /** The client cannot be built: no API key, or a bad option. */
 export class ConfigurationError extends SkewtapeError {}
 /** 400 invalid_request: a parameter the API refuses. */
 export class InvalidRequestError extends SkewtapeError {}
-/** 401 unauthorized: no valid API key. */
+/** 401 unauthorized: no valid API key; or 429 lookup_rate_limited: too many invalid keys from this address, never retried, since the fix is the key. */
 export class AuthenticationError extends SkewtapeError {}
 /** 403 forbidden_plan: the request needs another plan; .plan names it. */
 export class ForbiddenPlanError extends SkewtapeError {}
@@ -83,6 +91,7 @@ export class ChecksumError extends SkewtapeError {
 const byCode: Record<string, new (message: string, fields?: ErrorFields) => SkewtapeError> = {
   invalid_request: InvalidRequestError,
   unauthorized: AuthenticationError,
+  lookup_rate_limited: AuthenticationError,
   forbidden_plan: ForbiddenPlanError,
   blocked: BlockedError,
   not_found: NotFoundError,

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ChecksumError, SkewtapeError, downloadFile, verifyChecksums } from "../src/index.js";
+import { ChecksumError, ForbiddenPlanError, NotFoundError, Skewtape, SkewtapeError, downloadFile, verifyChecksums } from "../src/index.js";
 import { MockAPI, sha256 } from "./mock.js";
 
 async function exists(path: string): Promise<boolean> {
@@ -105,3 +105,89 @@ test("verifyChecksums refuses a path that leaves the folder", () =>
     await writeFile(join(dir, "CHECKSUMS.sha256"), `${sha256("x")}  sub/a.parquet\n`);
     assert.deepEqual((await verifyChecksums(dir)).map((p) => p.slice(dir.length + 1)), [join("sub", "a.parquet")]);
   }));
+
+test("a .part longer than the file starts over", () =>
+  inTempDir(async (dir) => {
+    // The file at the URL was rebuilt smaller, or the .part is another file's.
+    const api = new MockAPI();
+    const content = new TextEncoder().encode("the rebuilt, shorter file");
+    api.files["/files/r.bin"] = content;
+    const dest = join(dir, "r.bin");
+    await writeFile(`${dest}.part`, "x".repeat(100));
+    await downloadFile("https://files.example/files/r.bin", dest, { fetch: api.fetch });
+    assert.deepEqual(new Uint8Array(await readFile(dest)), content);
+    assert.equal(await exists(`${dest}.part`), false);
+    const [ranged, plain] = api.requests.slice(-2);
+    assert.equal(ranged!.headers.get("range"), "bytes=100-");
+    assert.equal(plain!.headers.get("range"), null);
+  }));
+
+/** A delta whose files, CHECKSUMS.sha256 among them, are on the file host. */
+function deltaBundle(api: MockAPI, files: Record<string, string>): void {
+  const lines = Object.entries(files).map(([p, c]) => `${sha256(c)}  ${p}`);
+  const all: Record<string, string> = { ...files, "CHECKSUMS.sha256": lines.join("\n") + "\n" };
+  api.bundles = [
+    {
+      id: "skewtape-delta-2026-11",
+      name: "Delta 2026-11",
+      description: "Changes from the October snapshot.",
+      files: Object.entries(all).map(([p, c]) => ({ path: p, bytes: Buffer.byteLength(c), sha256: sha256(c) })),
+    },
+  ];
+  for (const [p, c] of Object.entries(all)) api.files[`/skewtape-delta-2026-11/${p}`] = new TextEncoder().encode(c);
+}
+
+function keyed(api: MockAPI): Skewtape {
+  return new Skewtape({ apiKey: "st_test_key", fetch: api.fetch });
+}
+
+test("sk.download.bundle fetches every file with a key, then skips those already there", () =>
+  inTempDir(async (dir) => {
+    const api = new MockAPI();
+    deltaBundle(api, { "manifest.json": "{}", "changes/markets.parquet": "m".repeat(300) });
+    const sk = keyed(api);
+    const [b] = await sk.download.bundles();
+    assert.equal(b!.id, "skewtape-delta-2026-11");
+    const seen: string[] = [];
+    const got = await sk.download.bundle("skewtape-delta-2026-11", dir, { fetch: api.fetch, onProgress: (p) => seen.push(p) });
+    assert.equal(got, dir);
+    assert.equal(await readFile(join(dir, "changes", "markets.parquet"), "utf8"), "m".repeat(300));
+    assert.deepEqual(api.links.map(([, p]) => p).sort(), ["CHECKSUMS.sha256", "changes/markets.parquet", "manifest.json"]);
+    assert.ok(seen.includes("changes/markets.parquet"));
+    for (const r of api.requests) {
+      if (new URL(r.url).host === "files.example") assert.equal(r.headers.get("x-api-key"), null, "the file host never sees the key");
+      else assert.equal(r.headers.get("x-api-key"), "st_test_key");
+    }
+    const before = api.links.length;
+    await sk.download.bundle("skewtape-delta-2026-11", dir, { fetch: api.fetch });
+    assert.equal(api.links.length, before, "every file is there: no link asked for");
+  }));
+
+test("sk.download.file fetches one file by its bundle and path", () =>
+  inTempDir(async (dir) => {
+    const api = new MockAPI();
+    deltaBundle(api, { "changes/markets.parquet": "x".repeat(10) });
+    const sk = keyed(api);
+    const dest = await sk.download.file("skewtape-delta-2026-11", "changes/markets.parquet", join(dir, "m.parquet"), { fetch: api.fetch });
+    assert.equal(await readFile(dest, "utf8"), "x".repeat(10));
+    assert.deepEqual(api.links, [["skewtape-delta-2026-11", "changes/markets.parquet"]]);
+    const link = await sk.download.url("skewtape-delta-2026-11", "changes/markets.parquet");
+    assert.equal(link.url, "https://files.example/skewtape-delta-2026-11/changes/markets.parquet");
+    await assert.rejects(sk.download.file("skewtape-delta-2026-11", "nope.parquet", join(dir, "n"), { fetch: api.fetch }), (e: unknown) => e instanceof NotFoundError && /lists no file nope\.parquet/.test(e.message));
+    await assert.rejects(sk.download.bundle("skewtape-history-2026-11", dir, { fetch: api.fetch }), (e: unknown) => e instanceof NotFoundError && /not among the bundles/.test(e.message));
+  }));
+
+test("sk.download.bundle refuses a path outside the folder", () =>
+  inTempDir(async (dir) => {
+    const api = new MockAPI();
+    deltaBundle(api, { "../escape.bin": "no" });
+    await assert.rejects(keyed(api).download.bundle("skewtape-delta-2026-11", join(dir, "b"), { fetch: api.fetch }), (e: unknown) => e instanceof SkewtapeError && /a path outside the folder/.test(e.message));
+    assert.equal(await exists(join(dir, "escape.bin")), false);
+    assert.deepEqual(api.links, []);
+  }));
+
+test("a key below Builder is a ForbiddenPlanError naming builder", async () => {
+  const api = new MockAPI();
+  api.errors["/v1/bundles"] = [403, { error: { code: "forbidden_plan", message: "Downloads with an API key need the builder plan; a History purchase downloads from the dashboard.", docs_url: "", request_id: "req_403", plan: "builder" } }];
+  await assert.rejects(keyed(api).download.bundles(), (e: unknown) => e instanceof ForbiddenPlanError && e.plan === "builder");
+});

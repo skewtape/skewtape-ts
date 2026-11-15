@@ -14,7 +14,20 @@ import { fileURLToPath } from "node:url";
 const PACKAGE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TESTDATA = [join(PACKAGE, "testdata"), join(PACKAGE, "..", "testdata")].find((p) => existsSync(p)) ?? join(PACKAGE, "testdata");
 
+// The conformance vectors: conformance/ beside the package in the SDK
+// repository (the release copies them there), tape's conformance/ when staged.
+const CONFORMANCE = [join(PACKAGE, "conformance"), join(PACKAGE, "..", "..", "conformance")].find((p) => existsSync(p)) ?? join(PACKAGE, "conformance");
+
+export function conformance<T = Record<string, unknown>>(name: string): T {
+  return JSON.parse(readFileSync(join(CONFORMANCE, `${name}.json`), "utf8")) as T;
+}
+
+// The Kalshi client's fixtures: testdata-kalshi/ beside the package in the SDK
+// repository, sdk/testdata-kalshi when staged in tape. golden("kalshi/x") reads them.
+const KALSHI_TESTDATA = [join(PACKAGE, "testdata-kalshi"), join(PACKAGE, "..", "testdata-kalshi")].find((p) => existsSync(p)) ?? join(PACKAGE, "testdata-kalshi");
+
 export function golden<T = Record<string, unknown>>(name: string): T {
+  if (name.startsWith("kalshi/")) return JSON.parse(readFileSync(join(KALSHI_TESTDATA, `${name.slice("kalshi/".length)}.json`), "utf8")) as T;
   return JSON.parse(readFileSync(join(TESTDATA, `${name}.json`), "utf8")) as T;
 }
 
@@ -44,6 +57,12 @@ export class MockAPI {
   pages: Record<string, Array<Record<string, unknown> & { _cursor?: string }>> = {};
   errors: Record<string, [number, unknown]> = {};
   files: Record<string, Uint8Array> = {};
+  /** Rows by path, served filtered as the API filters them: venue, market_id (any of them), and ts in [from, to). */
+  rows: Record<string, Array<Record<string, unknown>>> = {};
+  /** GET /v1/bundles' list; a link asked for a file of one (POST /v1/downloads/{bundle}/url) points at files[/{bundle}/{path}]. */
+  bundles: Array<Record<string, unknown>> = [];
+  /** The links asked for: bundle and path. */
+  readonly links: Array<[string, string]> = [];
 
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input, init);
@@ -58,6 +77,28 @@ export class MockAPI {
     }
     const err = this.errors[path];
     if (err) return json(err[0], err[1], { "X-Request-Id": "req_err" });
+    if (path === "/v1/bundles" && this.bundles.length > 0) return json(200, { bundles: this.bundles, locked_bundles: [] });
+    if (path.startsWith("/v1/downloads/") && path.endsWith("/url") && request.method === "POST") {
+      const bundle = path.slice("/v1/downloads/".length, -"/url".length);
+      const filePath = ((await request.clone().json()) as { path: string }).path;
+      this.links.push([bundle, filePath]);
+      return json(200, { url: `https://files.example/${bundle}/${filePath}`, expires_at: "2026-11-15T13:00:00Z" });
+    }
+    const rows = this.rows[path];
+    if (rows) {
+      const q = url.searchParams;
+      const ids = q.getAll("market_id");
+      const from = q.get("from");
+      const to = q.get("to");
+      const data = rows.filter(
+        (r) =>
+          (!q.get("venue") || r.venue === q.get("venue")) &&
+          (ids.length === 0 || ids.includes(String(r.market_id))) &&
+          (!from || Date.parse(String(r.ts)) >= Date.parse(from)) &&
+          (!to || Date.parse(String(r.ts)) < Date.parse(to)),
+      );
+      return json(200, { data, next_cursor: null });
+    }
     const pages = this.pages[path];
     if (pages) {
       const cursor = url.searchParams.get("cursor") ?? undefined;

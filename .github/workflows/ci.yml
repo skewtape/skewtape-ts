@@ -1,0 +1,51 @@
+# skewtape-ts's tests on every push to main and every pull request: the type
+# check and the client against a mock API from testdata/, on the floor Node
+# (package.json's engines, 20) and the newest LTS. This file is kept in the
+# tape repository (sdk/ts/.github/workflows) and mirrored here by each
+# release (scripts/sdk-release.sh): change it there.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "24"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # The packed tarball, installed into a new project: require and import
+      # each load their own build (CommonJS, ESM) and type-check.
+      - name: Load the package both ways
+        run: npm run test:pack
