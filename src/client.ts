@@ -20,6 +20,7 @@ import createOpenapiClient from "openapi-fetch";
 import { CANDLE_MICROS, runBacktest, settledAt, type BacktestResult, type Trade } from "./backtest.js";
 import { downloadFile, holds, verifyChecksums, type DownloadOptions } from "./download.js";
 import { ConfigurationError, NotFoundError, SkewtapeError, errorFromResponse, retryAfterSeconds } from "./errors.js";
+import { Stream, feedUrl, type StreamOptions } from "./stream.js";
 import { geoblock } from "./geoblock.js";
 import { route } from "./route.js";
 import type { components, paths } from "./generated/schema.js";
@@ -205,6 +206,9 @@ export class Skewtape {
   readonly timeout: number;
   private readonly api: ReturnType<typeof createOpenapiClient<paths>>;
   private readonly sleep: (seconds: number) => Promise<void>;
+  private readonly userSleep: ((seconds: number) => Promise<void>) | undefined;
+  /** A private field: inspecting or logging the client does not show the key. */
+  readonly #apiKey: string;
 
   constructor(options: SkewtapeOptions = {}) {
     const key = options.apiKey ?? process.env[ENV_API_KEY] ?? "";
@@ -212,9 +216,11 @@ export class Skewtape {
     if (options.maxRetries !== undefined && options.maxRetries < 0) throw new ConfigurationError("maxRetries must not be negative");
     if (options.timeout !== undefined && !(options.timeout > 0)) throw new ConfigurationError("timeout is seconds, above zero");
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.#apiKey = key;
     this.maxRetries = options.maxRetries ?? 3;
     this.timeout = options.timeout ?? 30;
     this.sleep = options.sleep ?? defaultSleep;
+    this.userSleep = options.sleep;
     this.api = createOpenapiClient<paths>({
       baseUrl: this.baseUrl,
       fetch: withTimeout(options.fetch ?? fetch, this.timeout),
@@ -491,6 +497,21 @@ export class Skewtape {
       ...(options.voidPayout !== undefined ? { voidPayout: options.voidPayout } : {}),
       ...(options.onMissingFee !== undefined ? { onMissingFee: options.onMissingFee } : {}),
     });
+  }
+
+  /**
+   * sk.stream({topics}) is the live feed (Builder and Pro), an async iterable
+   * of the server's messages that reconnects by itself: it resumes from the
+   * last seq it yielded, so nothing is missed or sent twice, and drops a
+   * trade it already yielded. venues, markets and events filter as the feed's
+   * subscribe does; resumeFrom starts from a seq kept earlier; maxReconnects
+   * bounds the failed connections in a row. It uses the platform's WebSocket;
+   * on Node 20 pass one (the ws package's): {WebSocket}.
+   */
+  stream(options: StreamOptions): Stream {
+    // The client's own sleep only when one was given (tests): the stream's
+    // default is a timer close() clears.
+    return new Stream(feedUrl(this.baseUrl), this.#apiKey, options, this.userSleep);
   }
 
   /**

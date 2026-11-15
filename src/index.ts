@@ -141,5 +141,6 @@ export {
   type HyperliquidRoute,
 } from "./route-hyperliquid.js";
 export { geoblock, type GeoblockResult, type GeoblockOptions } from "./geoblock.js";
+export { Stream, feedUrl, type FeedMessage, type FeedSocket, type FeedSocketConstructor, type StreamOptions } from "./stream.js";
 export { VERSION } from "./version.js";
 export type { components, paths } from "./generated/schema.js";

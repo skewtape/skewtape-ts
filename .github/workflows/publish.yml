@@ -126,4 +126,6 @@ jobs:
         env:
           TARBALL: ${{ needs.build.outputs.tarball }}
           NPM_CONFIG_PROVENANCE: ${{ !github.event.repository.private }}
-        run: npm publish "pkg/${TARBALL}" --ignore-scripts --access public
+        # "./": npm reads "pkg/<file>.tgz" as a GitHub shorthand and asks git
+        # for it (v0.1.3, 15 Nov 2026).
+        run: npm publish "./pkg/${TARBALL}" --ignore-scripts --access public

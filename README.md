@@ -83,6 +83,24 @@ for (const position of result.positions) console.log(position.token_id, position
 - **Value.** At `asOf` (now by default), each position is worth what its market resolved to (1 a share for the outcome it resolved to, 0 for the other), or, still open, the last price on record. A market whose current word is a reversal (it resolved, then the venue's word changed) is valued as open, at the last price on record, so it needs the history read on its window. A voided market is valued only with `voidPayout`, since what a venue pays on a void is its rule. Nothing after `asOf` is read.
 - **Exact.** Amounts are bigints in raw units (`totals.decimals`), prices exact fractions as strings; `backtestToJSON(result)` gives plain numbers. `runBacktest(...)` is the same arithmetic over data you pass in, with no request. `conformance/backtest.json` pins it; the Python SDK passes the same vectors, and every fee in them is checked against Skewtape's own fee code. `takerFeeRaw`, `makerFeeRaw` and `selectFeeRow` are exported for fills you price yourself.
 
+## Live feed
+
+`sk.stream({ topics })` reads the live feed (Builder and Pro) and reconnects by itself: it resumes from the last event it gave you, so nothing is missed or given twice, waits longer after each failed connection, and drops a trade it already gave you, by `(venue, tx_hash, log_index)`. It yields the server's messages: `event`, `snapshot`, `resync`, and the errors that leave the connection running. An error reconnecting cannot fix (a bad key, a plan without the feed or the topic) throws. It uses the platform's WebSocket (browsers, Node 22 and later); on Node 20 pass one, such as the `ws` package's.
+
+```ts
+import { WebSocket } from "ws"; // Node 20 only
+
+const stream = sk.stream({ topics: ["trades"], venues: ["kalshi"], WebSocket });
+for await (const msg of stream) {
+  if (msg.op === "event" && msg.kind === "trade") {
+    const fill = msg.payload as { market_id: string; price: number; size_raw: number };
+    console.log(fill.market_id, fill.price, fill.size_raw);
+  }
+}
+```
+
+`stream.resumeFrom` is where the stream would resume: keep it, and pass it as `resumeFrom` to go on later from there (`stream.lastSeq` is the last event's seq only, unset before the first event). Before the first event it resumes from where the first connection started, so a quiet stream misses nothing across a deploy either. If the account resumes more often than its plan allows, the feed refuses with `replay_limited`: the stream yields that error, which says how long the wait is, then waits and subscribes again. It pings the server every heartbeat and reconnects when a connection goes silent, and if your loop falls 10,000 messages behind, it reconnects from the last seq it gave you rather than hold more. A topic your plan no longer covers is told once as an error and left out when it reconnects; the other topics go on. The key is a private field: logging the client or the stream does not show it. `stream.close()` ends it, a wait included.
+
 ## Kalshi, live and optional
 
 Skewtape's Kalshi data (markets, fills, candles, resolutions) comes from the calls above, under the Kalshi data licence. `sk.kalshi()` is something else: an optional live client that calls Kalshi's Trade API from your machine, under your own Kalshi membership, for a reading of the live venue beside that history. It is read only, writes nothing to disk, and never talks to a Skewtape host.
