@@ -514,7 +514,9 @@ export function computeQuote(q: QuoteInput): QuoteResult {
     res.venues.push({ depth_micro: safe(m.depth, "depth"), ...legOut(leg, q.side) });
     if (m.fee === null && feeKnown) {
       res.warnings.push(`fee_unknown: ${m.m.venue} (${m.m.fee_status}): its fee is unknown, so it is left out of the plan; venues shows it alone, before fees`);
-      leftOut = true;
+      // The partial line names the venues left out only when one of them
+      // could have filled some of the size.
+      if (alloc > 0n) leftOut = true;
       continue;
     }
     if (m.fee === null) res.warnings.push(`fee_unknown: ${m.m.venue} (${m.m.fee_status}): its fee is not counted`);
