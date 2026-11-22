@@ -4,18 +4,13 @@ import { test } from "node:test";
 import { hashTypedData, keccak256, recoverTypedDataAddress, stringToBytes } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
-import { DFlowOrderRequest, POLYMARKET_EXCHANGES, PolymarketOrder, RouteError, Skewtape, geoblock, route, type PolymarketRoute } from "../src/index.js";
-import { POLYMARKET_ORDER_TYPE, ROUTE_FIELDS, ZERO_BYTES32, dflowOrder, polymarketOrder } from "../src/route.js";
+import { POLYMARKET_EXCHANGES, PolymarketOrder, RouteError, Skewtape, geoblock, route, type PolymarketRoute } from "../src/index.js";
+import { POLYMARKET_ORDER_TYPE, ROUTE_FIELDS, ZERO_BYTES32, polymarketOrder } from "../src/route.js";
 import { HYPERLIQUID_APPROVE_FIELDS } from "../src/route-hyperliquid.js";
 
 const TS = 1_794_650_000_000; // Unix milliseconds, a fixed order time
-// A builder code and Solana accounts made up for the tests (32 bytes of 0x01,
-// 0x02 and 0x03, base58): none is anyone's. USDC is the mint DFlow's docs name.
+// A builder code made up for the tests: none is anyone's.
 const BUILDER = `0x${"5e".repeat(32)}`;
-const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const OUTCOME = "4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi";
-const USER = "8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR";
-const FEES = "CktRuQ2mttgRGkXJtyksdKHjUdc2C4TgDzyB98oEzy8";
 const TOKEN = "71321045679252212594626385532706912750332728571942532289631379312455583992563";
 const MAKER = `0x${"11".repeat(20)}`;
 
@@ -111,7 +106,6 @@ test("postBody is the docs' shape, and orderType and expiration are not signed",
 test("no default code", () => {
   assert.equal(order().typedData.message.builder, ZERO_BYTES32);
   assert.equal(order().typedData.message.metadata, ZERO_BYTES32);
-  assert.ok(!("platformFeeScale" in dflowOrder({ venue: "kalshi_dflow", inputMint: USDC, outputMint: OUTCOME, amount: 1, userPublicKey: USER }).params));
 });
 
 test("signers and proxies", () => {
@@ -175,65 +169,17 @@ test("salt and timestamp defaults", () => {
   assert.equal(o.side, "SELL");
 });
 
-test("the DFlow request", () => {
-  const req = route({
-    venue: "kalshi_dflow", inputMint: USDC, outputMint: OUTCOME, amount: 25_000_000, userPublicKey: USER, slippageBps: "auto",
-    predictionMarketSlippageBps: 150, platformFeeScale: 50, feeAccount: FEES,
-  });
-  assert.ok(req instanceof DFlowOrderRequest);
-  assert.equal(req.url, "https://quote-api.dflow.net/order");
-  assert.equal(req.apiKeyHeader, "x-api-key");
-  assert.deepEqual(req.params, {
-    inputMint: USDC, outputMint: OUTCOME, amount: "25000000", userPublicKey: USER, slippageBps: "auto",
-    predictionMarketSlippageBps: "150", platformFeeScale: "50", feeAccount: FEES,
-  });
-  const q = new URL(req.fullUrl).searchParams;
-  assert.equal(q.get("platformFeeScale"), "50");
-  assert.equal(q.get("feeAccount"), FEES);
-  const spot = dflowOrder({ venue: "kalshi_dflow", inputMint: USDC, outputMint: OUTCOME, amount: 1n, userPublicKey: USER, platformFeeBps: 25, feeAccount: FEES, platformFeeMode: "inputMint" });
-  assert.equal(spot.params.platformFeeBps, "25");
-  assert.equal(spot.params.platformFeeMode, "inputMint");
-  const zero = dflowOrder({ venue: "kalshi_dflow", inputMint: USDC, outputMint: OUTCOME, amount: 1, userPublicKey: USER, platformFeeScale: 0 });
-  assert.ok(!("platformFeeScale" in zero.params) && !("feeAccount" in zero.params));
-});
-
-test("DFlow refusals", () => {
-  const cases: [Record<string, unknown>, RegExp][] = [
-    [{ platformFeeScale: 1000, feeAccount: FEES }, /0 to 999/],
-    [{ platformFeeScale: -1, feeAccount: FEES }, /0 to 999/],
-    [{ platformFeeBps: 10_001, feeAccount: FEES }, /platformFeeBps/],
-    [{ platformFeeScale: 5, platformFeeBps: 5, feeAccount: FEES }, /not both/],
-    [{ platformFeeScale: 5 }, /feeAccount/],
-    [{ feeAccount: FEES }, /without a fee/],
-    [{ platformFeeScale: 5, feeAccount: `0x${"11".repeat(20)}` }, /base58/],
-    [{ amount: 0 }, /amount/],
-    [{ amount: 1.5 }, /amount/],
-    [{ inputMint: "abc" }, /base58/],
-    [{ userPublicKey: "1".repeat(44) }, /32 bytes/],
-    [{ slippageBps: "max" }, /slippageBps/],
-    [{ predictionMarketSlippageBps: 70_000 }, /predictionMarketSlippageBps/],
-    [{ platformFeeMode: "usdc", platformFeeScale: 5, feeAccount: FEES }, /platformFeeMode/],
-    [{ baseUrl: "http://quote-api.dflow.net" }, /https/],
-  ];
-  for (const [overrides, match] of cases) {
-    assert.throws(
-      () => dflowOrder({ venue: "kalshi_dflow", inputMint: USDC, outputMint: OUTCOME, amount: 1, userPublicKey: USER, ...overrides } as never),
-      (err: unknown) => err instanceof RouteError && match.test(err.message),
-      JSON.stringify(overrides),
-    );
-  }
-});
-
 test("route dispatches, and the client carries route and geoblock", () => {
   assert.ok(order() instanceof PolymarketOrder);
   assert.throws(() => route({ venue: "kalshi" } as never), /venue/);
+  assert.throws(() => route({ venue: "kalshi_dflow", amount: 1 } as never), /venue/); // retired on 20 Nov 2026: no route
   const sk = new Skewtape({ apiKey: "test-key" });
   assert.equal(sk.route, route);
   assert.equal(sk.geoblock, geoblock);
 });
 
 // A field that could carry a key: private keys, seeds, mnemonics, passwords;
-// "key" alone too, but for a public key (DFlow's userPublicKey).
+// "key" alone too, but for a public key.
 const KEYLIKE = /private|secret|mnemonic|seed|passphrase|password|wallet|(?<!public)key/i;
 
 test("route takes no private key", () => {
@@ -243,7 +189,7 @@ test("route takes no private key", () => {
   // At run time, from JavaScript or a cast: refused before anything is built.
   assert.throws(() => order({ privateKey: `0x${"01".repeat(32)}` }), /unknown field privateKey/);
   assert.throws(
-    () => route({ venue: "kalshi_dflow", inputMint: USDC, outputMint: OUTCOME, amount: 1, userPublicKey: USER, secretKey: "x" } as never),
+    () => route({ venue: "polymarket", exchange: "ctf", tokenId: TOKEN, side: "BUY", price: "0.52", size: "1", tickSize: "0.01", maker: MAKER, secretKey: "x" } as never),
     /unknown field secretKey/,
   );
   // At compile time: the type has no such field.

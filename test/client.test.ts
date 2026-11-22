@@ -47,7 +47,7 @@ test("the key comes from the argument or the environment; every request carries 
   assert.equal(sent.url, `${DEFAULT_BASE_URL}/v1/venues`);
 });
 
-test("markets: the page's items, the query, get, and the withheld row", async () => {
+test("markets: the page's items, the query, get, and the Polymarket row served whole", async () => {
   const api = new MockAPI();
   const sk = client(api);
   const markets = await sk.markets({ venue: "kalshi" }).toArray();
@@ -59,15 +59,10 @@ test("markets: the page's items, the query, get, and the withheld row", async ()
   assert.equal(first.market_id, markets[0]!.market_id);
   assert.equal(first.fee_category, "quadratic:1");
   const poly = markets.find((m) => m.venue === "polymarket")!;
-  assert.equal(poly.blocked, true);
-  assert.equal(poly.block_reason_code, "licence_undecided");
-  assert.equal(poly.question, null);
-});
-
-test("markets: resolved filters on the client", async () => {
-  const sk = client(new MockAPI());
-  assert.deepEqual(await sk.markets({ resolved: false }).toArray(), []);
-  assert.equal((await sk.markets({ resolved: true }).toArray()).length, 2);
+  const wantPoly = golden<{ data: Array<{ venue: string; question: string | null }> }>("markets").data.find((m) => m.venue === "polymarket")!;
+  assert.equal(poly.blocked, false);
+  assert.equal(poly.block_reason_code, null);
+  assert.equal(poly.question, wantPoly.question);
 });
 
 test("events paginate across cursors; pages(), first() and get", async () => {

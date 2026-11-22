@@ -85,7 +85,6 @@ export {
   KALSHI_FRACTION_MICRO,
   quoteFromContext,
   readKalshiBook,
-  readKalshiBookThroughDflow,
   readPolymarketBook,
   type BookReader,
   type BookRequest,
@@ -121,13 +120,10 @@ export {
   SkewtapeError,
 } from "./errors.js";
 export {
-  DFLOW_TRADING_API,
-  DFlowOrderRequest,
   POLYMARKET_EXCHANGES,
   PolymarketOrder,
   RouteError,
   route,
-  type DFlowRoute,
   type PolymarketRoute,
   type PolymarketTypedData,
   type RouteInput,

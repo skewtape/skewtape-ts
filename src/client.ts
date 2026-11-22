@@ -78,11 +78,26 @@ export interface MarketsOptions {
   venue?: string;
   marketId?: string[];
   updatedSince?: Date | string;
+  /** Only markets in one of these statuses. */
+  status?: Array<"open" | "closed" | "resolved" | "voided">;
+  /** Only markets whose category label is exactly one of these (at most 20). */
+  category?: string[];
+  /** Only the markets of this venue event; needs venue, since event ids are per venue. */
+  venueEventId?: string;
+  /** Only markets whose close_at is at or after this time. */
+  closeAfter?: Date | string;
+  /** Only markets whose close_at is before this time. */
+  closeBefore?: Date | string;
+  /** Keyword search on the question, 1 to 100 characters. */
+  q?: string;
+  /** venue (the default), close_at, updated_at or first_seen_at. */
+  sort?: "venue" | "close_at" | "updated_at" | "first_seen_at";
+  /** asc (the default) or desc. */
+  order?: "asc" | "desc";
   /**
-   * Keeps the markets whose status is (or is not) resolved; applied on the
-   * client, so every page is still fetched, each a metered call: pass a venue
-   * or marketId with it. TODO(decision): a server-side status filter on
-   * /v1/markets would make it one request per page of results.
+   * true is status ["resolved"], false the three others (open, closed,
+   * voided): filtered on the server like status, so one request per page of
+   * results. Pass resolved or status, not both (a ConfigurationError).
    */
   resolved?: boolean;
   limit?: number;
@@ -93,6 +108,10 @@ export interface EventsOptions {
   resolutionEqual?: boolean;
   venue?: string;
   status?: "approved" | "needs_rereview" | "retired";
+  /** event_id (the default) or published_at. */
+  sort?: "event_id" | "published_at";
+  /** asc (the default) or desc. */
+  order?: "asc" | "desc";
   limit?: number;
 }
 
@@ -123,6 +142,14 @@ export interface ResolutionsOptions {
   /** Up to 100 market ids. */
   marketId?: string[];
   createdSince?: Date | string;
+  /** Only events whose resolved_at is at or after this time. */
+  resolvedAfter?: Date | string;
+  /** Only events whose resolved_at is before this time. */
+  resolvedBefore?: Date | string;
+  /** venue (the default) or resolved_at. */
+  sort?: "venue" | "resolved_at";
+  /** asc (the default) or desc. */
+  order?: "asc" | "desc";
   limit?: number;
 }
 
@@ -175,6 +202,13 @@ function dateOf(micros: bigint): Date {
 
 function iso(v: Date | string | undefined): string | undefined {
   return v instanceof Date ? v.toISOString() : v;
+}
+
+/** The status filter sk.markets sends: status as given, or resolved's (true is resolved, false the three others). */
+function marketStatus(options: MarketsOptions): MarketsOptions["status"] {
+  if (options.resolved === undefined) return options.status;
+  if (options.status !== undefined) throw new ConfigurationError('pass resolved or status, not both: resolved true is status ["resolved"], false the three others');
+  return options.resolved ? ["resolved"] : ["open", "closed", "voided"];
 }
 
 function defaultSleep(seconds: number): Promise<void> {
@@ -260,23 +294,34 @@ export class Skewtape {
     }
   }
 
-  /** sk.markets({venue, resolved}) lists markets; sk.markets.get(venue, marketId) reads one. */
+  /**
+   * sk.markets({venue, status, q}) lists markets; sk.markets.get(venue,
+   * marketId) reads one. Every filter is the API's, resolved included (true
+   * is status ["resolved"], false the three others), so one request per page.
+   */
   readonly markets = Object.assign(
-    (options: MarketsOptions = {}): Paginated<Market> =>
-      new Paginated(
-        async (cursor) => {
-          const query: Query<"/v1/markets"> = {
-            venue: options.venue,
-            market_id: options.marketId,
-            updated_since: iso(options.updatedSince),
-            limit: options.limit ?? 100,
-            cursor,
-          };
-          const data = await this.call(() => this.api.GET("/v1/markets", { params: { query } }));
-          return { items: data.data, nextCursor: data.next_cursor ?? null };
-        },
-        options.resolved === undefined ? undefined : (m) => (m.status === "resolved") === options.resolved,
-      ),
+    (options: MarketsOptions = {}): Paginated<Market> => {
+      const status = marketStatus(options);
+      return new Paginated(async (cursor) => {
+        const query: Query<"/v1/markets"> = {
+          venue: options.venue,
+          market_id: options.marketId,
+          updated_since: iso(options.updatedSince),
+          status,
+          category: options.category,
+          venue_event_id: options.venueEventId,
+          close_after: iso(options.closeAfter),
+          close_before: iso(options.closeBefore),
+          q: options.q,
+          sort: options.sort,
+          order: options.order,
+          limit: options.limit ?? 100,
+          cursor,
+        };
+        const data = await this.call(() => this.api.GET("/v1/markets", { params: { query } }));
+        return { items: data.data, nextCursor: data.next_cursor ?? null };
+      });
+    },
     {
       get: (venue: string, marketId: string): Promise<Market> =>
         this.call(() => this.api.GET("/v1/markets/{venue}/{market_id}", { params: { path: { venue, market_id: marketId } } })),
@@ -312,6 +357,8 @@ export class Skewtape {
         resolution_equal: options.resolutionEqual,
         venue: options.venue,
         status: options.status,
+        sort: options.sort,
+        order: options.order,
         limit: options.limit ?? 100,
         cursor,
       };
@@ -358,13 +405,17 @@ export class Skewtape {
     });
   }
 
-  /** sk.resolutions({venue, marketId, createdSince}) lists resolution events, of up to 100 markets when marketId is given. */
+  /** sk.resolutions({venue, marketId, createdSince, resolvedAfter, resolvedBefore}) lists resolution events, of up to 100 markets when marketId is given. */
   resolutions(options: ResolutionsOptions = {}): Paginated<Resolution> {
     return new Paginated(async (cursor) => {
       const query: Query<"/v1/resolutions"> = {
         venue: options.venue,
         market_id: options.marketId,
         created_since: iso(options.createdSince),
+        resolved_after: iso(options.resolvedAfter),
+        resolved_before: iso(options.resolvedBefore),
+        sort: options.sort,
+        order: options.order,
         limit: options.limit ?? 100,
         cursor,
       };

@@ -36,7 +36,7 @@ import { VERSION } from "./version.js";
 /** The production Trade API host Kalshi's docs prefer (api.elections.kalshi.com stays supported; pass baseUrl for it or for the demo host). */
 export const DEFAULT_KALSHI_BASE_URL = "https://external-api.kalshi.com/trade-api/v2";
 /** The matched-event member venues whose market_id is a Kalshi ticker. */
-export const KALSHI_VENUES: ReadonlySet<string> = new Set(["kalshi", "kalshi_dflow"]);
+export const KALSHI_VENUES: ReadonlySet<string> = new Set(["kalshi"]);
 export type KalshiPeriod = "1m" | "1h" | "1d";
 /** Candlestick sizes, as sk.candles names them, to Kalshi's period_interval minutes. */
 export const PERIODS: Readonly<Record<KalshiPeriod, 1 | 60 | 1440>> = { "1m": 1, "1h": 60, "1d": 1440 };
@@ -323,8 +323,8 @@ export interface KalshiEventLike {
 
 /**
  * The Kalshi tickers of a matched event: the market_id of its members on
- * kalshi and kalshi_dflow (both use the ticker as the id), active ones unless
- * includeInactive, in member order, each once.
+ * kalshi (the ticker is the id), active ones unless includeInactive, in
+ * member order, each once.
  */
 export function kalshiTickers(event: KalshiEventLike, includeInactive = false): string[] {
   const out: string[] = [];
@@ -547,7 +547,7 @@ export class Kalshi {
     return rows.map((s) => candlestickFromRaw(record(s), minutes));
   }
 
-  /** The Kalshi tickers of a Skewtape matched event: the market_id of its kalshi and kalshi_dflow members, active ones unless includeInactive. */
+  /** The Kalshi tickers of a Skewtape matched event: the market_id of its kalshi members, active ones unless includeInactive. */
   tickers(event: KalshiEventLike, options: { includeInactive?: boolean } = {}): string[] {
     return kalshiTickers(event, options.includeInactive ?? false);
   }

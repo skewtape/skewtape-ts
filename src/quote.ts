@@ -59,7 +59,7 @@ export interface QuoteOptions {
   size: number | string;
   /** Quote members that do not resolve alike, with a warning; refused by default. */
   allowRuleMismatch?: boolean;
-  /** Readers by venue, used before the defaults (Polymarket's CLOB; Kalshi's public orderbook; kalshi_dflow through DFlow, not set up yet). */
+  /** Readers by venue, used before the defaults (Polymarket's CLOB; Kalshi's public orderbook). */
   bookReaders?: Record<string, BookReader>;
   /** The fetch the books are read with; the global one by default. It must not carry the Skewtape key. */
   venueFetch?: typeof fetch;
@@ -222,24 +222,9 @@ export const readKalshiBook: BookReader = async (request, fetchImpl) => {
   }
 };
 
-/**
- * A kalshi_dflow member trades through DFlow (ADR-0016), whose orderbook
- * needs DFlow access, not set up yet, so the member is left out with that
- * reason, plainly; nothing reads the book another way. (A kalshi member is
- * read from Kalshi's own book: readKalshiBook.)
- *
- * TODO(decision): DFlow's orderbook endpoint, its shape and the key it needs
- * (production access is by request). Until then a caller can pass its own
- * reader in bookReaders.
- */
-export const readKalshiBookThroughDflow: BookReader = async () => {
-  throw new BookUnavailable("kalshi_dflow's book is read through DFlow's orderbook, and DFlow access is not set up yet");
-};
-
 export const DEFAULT_BOOK_READERS: Readonly<Record<string, BookReader>> = {
   polymarket: readPolymarketBook,
   kalshi: readKalshiBook,
-  kalshi_dflow: readKalshiBookThroughDflow,
 };
 
 /** Each outcome's name (its label, or its token id when the market gives two outcomes the same label) to its token id. */

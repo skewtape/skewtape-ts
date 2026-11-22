@@ -322,7 +322,8 @@ test("a Kalshi book that cannot be read is unreachable, after one try", async ()
   }
 });
 
-test("kalshi_dflow waits on DFlow", async () => {
+// kalshi_dflow was retired on 20 Nov 2026: a stored member of it is left out with the reason every venue without a reader gets.
+test("a retired venue has no book reader", async () => {
   const ctx = golden<{ members: Array<Record<string, unknown>> }>("quote_context");
   (ctx.members[0] as Record<string, unknown>).venue = "kalshi_dflow";
   const { venues, sk } = setup(ctx);
@@ -332,7 +333,7 @@ test("kalshi_dflow waits on DFlow", async () => {
     r.skipped.map((s) => [s.venue, s.reason]),
     [["kalshi_dflow", "venue_unreachable"]],
   );
-  assert.match(r.skipped[0]?.detail ?? "", /DFlow/);
+  assert.match(r.skipped[0]?.detail ?? "", /no book reader for kalshi_dflow/);
   assert.deepEqual(new Set(venues.requests.map((q) => new URL(q.url).host)), new Set(["clob.polymarket.com"]));
 });
 

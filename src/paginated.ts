@@ -20,7 +20,7 @@ export class Paginated<T> implements AsyncIterable<T> {
     private readonly keep?: (item: T) => boolean,
   ) {}
 
-  /** The pages as the API returns them; a client-side filter (markets resolved, pairs) applies to each. */
+  /** The pages as the API returns them; a client-side filter (sk.pairs: the matched events of two active members) applies to each. */
   async *pages(): AsyncGenerator<Page<T>, void, undefined> {
     let cursor: string | undefined;
     for (;;) {

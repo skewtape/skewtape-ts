@@ -4,6 +4,34 @@
  */
 
 export interface paths {
+    "/v1/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What each venue serves, by country
+         * @description The data policy in force, as the availability page shows it. The
+         *     response lists the live venues and the features the policy decides:
+         *     read_data for the REST API and the MCP data tools, live_data for the
+         *     live feed, download_bundle for the files. It also lists the rules
+         *     that change what a request gets. For a venue and a feature, take the
+         *     rule for the request's country first, then the "*" rule, then the
+         *     default. No API key is needed, and the answer can be cached: it holds
+         *     no market data. Placing orders is not in it, since Skewtape never
+         *     routes an order.
+         */
+        get: operations["getAvailability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bundles": {
         parameters: {
             query?: never;
@@ -60,7 +88,10 @@ export interface paths {
          *     data policy blocks for the request contribute no rows. A missing or
          *     hidden event_id is 404. Free and History plans get Polymarket daily
          *     candles (res=1d) only; other venues, and the 1m and 1h sizes, need
-         *     Builder or above.
+         *     Builder or above (403 forbidden_plan). With venue, alone or with
+         *     market_id, a venue the data policy blocks for the request is 403
+         *     blocked, with error.block_reason_code saying why; the plan is checked
+         *     first, so a venue or size outside the plan never shows the policy.
          */
         get: operations["listCandles"];
         put?: never;
@@ -245,7 +276,11 @@ export interface paths {
          *     event_id resolves an approved matched event the caller can see and
          *     reads its active members only; members whose venue the data policy
          *     blocks for the request contribute no rows. A missing or hidden
-         *     event_id is 404. Free and History plans do not include fills.
+         *     event_id is 404. Free and History plans do not include fills: 403
+         *     forbidden_plan, whatever the venue. With venue, alone or with
+         *     market_id, a venue the data policy blocks for the request is 403
+         *     blocked, with error.block_reason_code saying why; the plan is checked
+         *     first, so a plan without fills never learns the policy.
          */
         get: operations["listFills"];
         put?: never;
@@ -265,10 +300,25 @@ export interface paths {
         };
         /**
          * List markets
-         * @description Markets in (venue, market_id) order. Filter by venue, up to 100
-         *     market_id values, and updated_since. A field the data policy withholds
-         *     for this request is null, with blocked true and block_reason_code
-         *     saying why.
+         * @description Markets in (venue, market_id) order, or by close_at, updated_at or
+         *     first_seen_at with sort, ties broken by (venue, market_id). venue and
+         *     market_id compare byte by byte (their UTF-8 bytes, so "B" comes before
+         *     "a"), in the order and as tie-breakers alike. order desc reverses the
+         *     sort and its tie-breakers. A market with no close_at
+         *     comes after every market that has one, in both orders, and no
+         *     close_after or close_before range matches it. Filters combine: a
+         *     market is listed when it passes every filter given.
+         *
+         *     A field the data policy withholds for this request is null, with
+         *     blocked true and block_reason_code saying why. A filter on such a
+         *     field (q, category, venue_event_id) matches none of that venue's
+         *     markets, so it never tells what the field holds.
+         *
+         *     Each database query of a list read is stopped past 10 seconds, and
+         *     the read answered 400 invalid_request; error.message names the filter
+         *     that narrows it. The bound is per query, not per page: one page can
+         *     take more than one query (the rows with no sort value are read after
+         *     the others).
          */
         get: operations["listMarkets"];
         put?: never;
@@ -310,10 +360,14 @@ export interface paths {
         };
         /**
          * List matched events
-         * @description Matched events in event_id order. Filters: min_confidence,
-         *     resolution_equal, venue (any active member), status. Free and History
-         *     keep events whose resolves_at is null or at most 30 days in the past.
-         *     Plans see status approved only.
+         * @description Matched events in event_id order, or by published_at with sort, ties
+         *     broken by event_id; event_id compares byte by byte. order desc
+         *     reverses the sort and its tie-breaker.
+         *     An event with no published_at comes after every event that has one,
+         *     in both orders. Filters: min_confidence, resolution_equal, venue (any
+         *     active member), status. Free and History keep events whose resolves_at
+         *     is null or at most 30 days in the past. Plans see status approved
+         *     only.
          */
         get: operations["listMatchedEvents"];
         put?: never;
@@ -355,7 +409,7 @@ export interface paths {
         /**
          * List two-member matched events
          * @description Matched events with exactly two active members, in the pair shape.
-         *     The same filters and the same data as /v1/matched_events.
+         *     The same filters, sorts and data as /v1/matched_events.
          */
         get: operations["listPairs"];
         put?: never;
@@ -425,8 +479,19 @@ export interface paths {
         };
         /**
          * List resolution events
-         * @description Resolution events in (venue, market_id, seq) order. Filter by venue,
-         *     up to 100 market_id values, and created_since.
+         * @description Resolution events in (venue, market_id, seq) order, or by resolved_at
+         *     with sort, ties broken by (venue, market_id, seq). venue and market_id
+         *     compare byte by byte (their UTF-8 bytes, so "B" comes before "a"), seq
+         *     as a number. order desc reverses the sort and its tie-breakers. An event with no resolved_at comes after
+         *     every event that has one, in both orders, and no resolved_after or
+         *     resolved_before range matches it. Filters combine: an event is listed
+         *     when it passes every filter given.
+         *
+         *     Each database query of a list read is stopped past 10 seconds, and
+         *     the read answered 400 invalid_request; error.message names the filter
+         *     that narrows it. The bound is per query, not per page: one page can
+         *     take more than one query (the rows with no sort value are read after
+         *     the others).
          */
         get: operations["listResolutions"];
         put?: never;
@@ -449,7 +514,9 @@ export interface paths {
          * @description Every venue Skewtape serves: its key, whether it is in beta, notices
          *     about its data (flags), the rights and earliest history of each kind
          *     of data, and how many of its closed markets have a final resolution.
-         *     Not paged.
+         *     Not paged. `planned` lists the venues Skewtape plans to serve and does
+         *     not serve yet, with their identity only; each moves to `data` once
+         *     Skewtape serves it.
          */
         get: operations["listVenues"];
         put?: never;
@@ -464,6 +531,71 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description The data policy in force. A rule's countries are "*" for every
+         *     country, or ISO 3166-1 alpha-2 codes. For a venue and a feature,
+         *     the rule for the request's country applies first, then the "*" rule,
+         *     then default. A venue with no rule is served whole.
+         */
+        Availability: {
+            /**
+             * @description The UTC date the answer is for (YYYY-MM-DD).
+             * @example 2026-11-21
+             */
+            as_of: string;
+            /**
+             * @description The effect where no rule applies.
+             * @enum {string}
+             */
+            default: "allow";
+            features: components["schemas"]["AvailabilityFeature"][];
+            /**
+             * @description The policy's name. embedded is production's, open staging's (no rule).
+             * @example embedded
+             */
+            policy: string;
+            /** @description The sha256 of the policy document, so two answers from one document compare equal. */
+            policy_sha256: string;
+            /** @description The rules that change what a request gets. Empty when every live venue is served whole. */
+            rules: components["schemas"]["AvailabilityRule"][];
+            /** @description The live venues, by slug, with the names the pages write. */
+            venues: components["schemas"]["AvailabilityVenue"][];
+            /**
+             * @description Build version (git SHA in deployed images, "dev" locally).
+             * @example dev
+             */
+            version: string;
+        };
+        /**
+         * @description read_data is the REST API and the MCP data tools, live_data the live feed, download_bundle the files.
+         * @enum {string}
+         */
+        AvailabilityFeature: "read_data" | "live_data" | "download_bundle";
+        AvailabilityRule: {
+            /** @description "*" for every country, else the upper-case ISO 3166-1 alpha-2 codes the rule applies to. */
+            countries: "*" | string[];
+            /**
+             * @description block leaves the venue's data out; mask nulls mask_fields; allow, on a country rule, serves what the "*" rule would not.
+             * @enum {string}
+             */
+            effect: "allow" | "block" | "mask";
+            feature: components["schemas"]["AvailabilityFeature"];
+            /** @description The fields that are null, on a mask. */
+            mask_fields?: string[];
+            /** @description Why, on a block or mask (licence_undecided, licence_derived_only or geo_policy); absent on an allow. */
+            reason_code?: string;
+            /** @example polymarket */
+            venue: string;
+        };
+        AvailabilityVenue: {
+            /** @example Polymarket */
+            display_name: string;
+            /**
+             * @description The venue key the other routes take.
+             * @example polymarket
+             */
+            slug: string;
+        };
         Bundle: {
             description: string;
             /** @description Files inside the bundle; path is passed to POST /v1/downloads/{bundle}/url. */
@@ -740,6 +872,12 @@ export interface components {
              */
             blocked: boolean;
             /**
+             * Format: int64
+             * @description The chain the trade was published on, as its EIP-155 chain id: 137 Polygon, 1 Ethereum, 8453 Base, 56 BNB Smart Chain, 2741 Abstract, 59144 Linea; block_number is that chain's. Null when the venue has no chain. Rows written before 1.4.0 read as their venue's chain.
+             * @example 137
+             */
+            chain_id?: number | null;
+            /**
              * @description Venue contract version such as v1, v2 or v3; for polymarket the V1 exchanges, the CTF V2 exchanges and ExchangeV3.
              * @example v2
              */
@@ -877,26 +1015,34 @@ export interface components {
             close_at?: string | null;
             /**
              * @description The fees.category row that prices this market's taker fee (schema
-             *     1.3.0), in force while the market was open: for Polymarket the fee
-             *     schedule category derived from the market's category label as the
-             *     venue publishes it (other when the label is unknown; null when the
-             *     label could name more than one row, such as Sports), for Kalshi
-             *     the series' fee_type and fee_multiplier as fee_type:multiplier
-             *     (quadratic:1), moved by a scheduled change only on the markets
-             *     open at its time. Null until the venue has told us, and null when
-             *     the data policy withholds it (it is derived from the market text).
+             *     1.3.0), in force while the market was open. For Polymarket, the
+             *     row with the terms the venue states for the market; when several
+             *     rows have the same terms, their names, sorted and joined by a
+             *     vertical bar (finance|mentions|politics|tech), any of which gives
+             *     the fee; null when no row has those terms. For Kalshi, the series'
+             *     fee_type and fee_multiplier as fee_type:multiplier (quadratic:1),
+             *     moved by a scheduled change only on the markets open at its time.
+             *     Null until the venue has told us, and null when the data policy
+             *     withholds it.
              * @example quadratic:1
              */
             fee_category?: string | null;
             /**
              * Format: date-time
-             * @description Time of the first known trade, UTC.
+             * @description Time Skewtape first stored this market, UTC: what
+             *     sort=first_seen_at orders by.
+             * @example 2026-11-01T09:12:03Z
+             */
+            first_seen_at: string;
+            /**
+             * Format: date-time
+             * @description The first fill Skewtape holds for the market, UTC, not the venue's own record. Null for a market with no fill, and for every market of a venue whose fills Skewtape has not indexed yet.
              * @example 2026-11-01T09:14:52Z
              */
             first_trade_at?: string | null;
             /**
              * Format: date-time
-             * @description Time of the latest known trade, UTC.
+             * @description The latest fill Skewtape holds for the market, UTC, not the venue's own record. Null for a market with no fill, and for every market of a venue whose fills Skewtape has not indexed yet.
              * @example 2026-11-03T09:58:41Z
              */
             last_trade_at?: string | null;
@@ -1003,6 +1149,16 @@ export interface components {
              */
             method_version: string;
             /**
+             * Format: date-time
+             * @description Time this matched event was first published (first approved), UTC. It
+             *     does not move when the event is reviewed again. Null for an event
+             *     published before schema 1.5.0 with no publishing review on record,
+             *     until it is sent to rereview and approved again: it then takes the
+             *     time of that approval.
+             * @example 2026-11-02T03:12:44Z
+             */
+            published_at?: string | null;
+            /**
              * @description Canonical question this matched event stands for, in the words of a member whose text the data policy ships for this request. With no such member it reads as the first active member's venue:market_id, for example polymarket:0xabc.
              * @example Samsung Lions vs KT Wiz: First Inning Run?
              */
@@ -1031,8 +1187,16 @@ export interface components {
              * @example auto:1
              */
             reviewer: string;
-            /** @description Full reviewer notes, on the Pro plan; null on the others. */
-            reviewer_notes?: string | null;
+            /**
+             * @description The matcher's notes on this event: for each link between its
+             *     members, the code comparison's result and flags; the judge's
+             *     verdict, confidence, the differences it found and its rule note;
+             *     and, when the second model ran, its verdict and confidence.
+             *     Written by the matcher's models and checked by its code, never a
+             *     person's review. Present on Pro and above; absent on the other
+             *     plans, which do not include the notes.
+             */
+            reviewer_notes?: string;
             /**
              * @description Plain-words note on rule differences. Required when resolution_equal is false.
              * @example Both settle Yes if either team scores in the first inning of the game scheduled for 3 Nov 2026.
@@ -1164,6 +1328,16 @@ export interface components {
              */
             pair_id: string;
             /**
+             * Format: date-time
+             * @description Time this matched event was first published (first approved), UTC. It
+             *     does not move when the event is reviewed again. Null for an event
+             *     published before schema 1.5.0 with no publishing review on record,
+             *     until it is sent to rereview and approved again: it then takes the
+             *     time of that approval.
+             * @example 2026-11-02T03:12:44Z
+             */
+            published_at?: string | null;
+            /**
              * @description True when member venues would settle the same question the same way.
              * @example true
              */
@@ -1179,8 +1353,16 @@ export interface components {
              * @example auto:1
              */
             reviewer: string;
-            /** @description Full reviewer notes, on the Pro plan; null on the others. */
-            reviewer_notes?: string | null;
+            /**
+             * @description The matcher's notes on this event: for each link between its
+             *     members, the code comparison's result and flags; the judge's
+             *     verdict, confidence, the differences it found and its rule note;
+             *     and, when the second model ran, its verdict and confidence.
+             *     Written by the matcher's models and checked by its code, never a
+             *     person's review. Present on Pro and above; absent on the other
+             *     plans, which do not include the notes.
+             */
+            reviewer_notes?: string;
             /**
              * @description Plain-words note on rule differences. Required when resolution_equal is false.
              * @example Both settle Yes if either team scores in the first inning of the game scheduled for 3 Nov 2026.
@@ -1248,6 +1430,44 @@ export interface components {
          * @enum {string}
          */
         PlanId: "free" | "history" | "builder" | "pro";
+        PlannedVenue: {
+            /**
+             * @description The country it is based in, or the chain it runs on.
+             * @example US
+             */
+            country_or_chain: string;
+            /**
+             * @description The venue's own name for itself.
+             * @example CME event contracts
+             */
+            display_name: string;
+            /**
+             * @description The venue's own website.
+             * @example https://www.cmegroup.com/markets/prediction-markets/
+             */
+            homepage_url: string;
+            /**
+             * @description What kind of venue it is: regulated-us, regulated-intl, on-chain or offshore.
+             * @example regulated-us
+             */
+            kind: string;
+            /**
+             * @description One line saying what the venue is, from public sources.
+             * @example Event contracts listed on CME Group.
+             */
+            public_description: string;
+            /**
+             * @description Who regulates it, or "none (on-chain)" for a venue no regulator licenses.
+             * @example CFTC
+             */
+            regulator: string;
+            /**
+             * @description The key the venue will have once it is served. It is not served
+             *     today: a data endpoint treats it as it treats any unknown venue.
+             * @example cme_events
+             */
+            slug: string;
+        };
         QuoteContext: {
             /**
              * Format: date-time
@@ -1299,8 +1519,9 @@ export interface components {
             /** @description The fee row that prices the member's market at as_of; null unless fee_status is ok. */
             fee: components["schemas"]["Fee"] | null;
             /**
-             * @description The fee category that prices the member's market (markets.fee_category);
-             *     null when the market has none or the data policy withholds it.
+             * @description The fee category that prices the member's market (markets.fee_category,
+             *     which can join several names on Polymarket); null when the market
+             *     has none or the data policy withholds it.
              * @example quadratic:1
              */
             fee_category: string | null;
@@ -1517,6 +1738,13 @@ export interface components {
              * @example embedded
              */
             geoblock_policy: string;
+            /**
+             * @description Venues Skewtape plans to serve and does not serve yet, listed
+             *     alongside `data`, which holds only the venues it serves. Identity
+             *     fields only: no rights, history or coverage. Empty when none is
+             *     planned.
+             */
+            planned?: components["schemas"]["PlannedVenue"][];
         };
     };
     responses: {
@@ -1636,9 +1864,18 @@ export interface components {
          *     to the next; the cursor does not depend on it.
          */
         Limit: number;
+        /**
+         * @description asc (the default) or desc, for the sort and its tie-breakers alike.
+         *     Rows with no value for the sort come last in both orders.
+         */
+        Order: "asc" | "desc";
     };
     requestBodies: never;
     headers: {
+        /** @description How long a shared cache may keep the answer (public, max-age in seconds). */
+        "Cache-Control": string;
+        /** @description The answer's entity tag, for If-None-Match. */
+        ETag: string;
         /** @description Seconds to wait before retrying (429 responses). */
         "Retry-After": number;
         /** @description Requests allowed in the current window for this caller. */
@@ -1652,6 +1889,43 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getAvailability: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of an earlier answer; 304 when the answer has not changed since. */
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The data policy in force */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["Cache-Control"];
+                    ETag: components["headers"]["ETag"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Availability"];
+                };
+            };
+            /** @description The answer has not changed since the ETag sent in If-None-Match. */
+            304: {
+                headers: {
+                    "Cache-Control": components["headers"]["Cache-Control"];
+                    ETag: components["headers"]["ETag"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            500: components["responses"]["Internal"];
+        };
+    };
     listBundles: {
         parameters: {
             query?: never;
@@ -1741,7 +2015,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenPlan"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /**
              * @description rate_limited: wait the Retry-After seconds, then send again.
@@ -1961,7 +2235,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ForbiddenPlan"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /**
              * @description rate_limited: wait the Retry-After seconds, then send again.
@@ -1991,10 +2265,51 @@ export interface operations {
             query?: {
                 /** @description Restrict to one venue key. */
                 venue?: string;
-                /** @description Restrict to these market ids (at most 100). */
+                /**
+                 * @description Restrict to these market ids (at most 100). Requires venue, since
+                 *     market ids are per venue; without it, 400 invalid_request.
+                 */
                 market_id?: string[];
                 /** @description Only markets updated at or after this UTC time. */
                 updated_since?: string;
+                /** @description Only markets in one of these statuses. */
+                status?: ("open" | "closed" | "resolved" | "voided")[];
+                /**
+                 * @description Only markets whose category label is exactly one of these (at most
+                 *     20). A venue whose category the data policy withholds for this
+                 *     request matches none.
+                 */
+                category?: string[];
+                /**
+                 * @description Only the markets of this venue event. Requires venue, since event
+                 *     ids are per venue; without it, 400 invalid_request. A venue whose
+                 *     venue_event_id the data policy withholds matches none.
+                 */
+                venue_event_id?: string;
+                /** @description Only markets whose close_at is at or after this UTC time. */
+                close_after?: string;
+                /** @description Only markets whose close_at is before this UTC time. */
+                close_before?: string;
+                /**
+                 * @description Keyword search on the question, read as English: words (stemmed,
+                 *     so election also finds elections), "quoted phrases", OR between
+                 *     two words, and -word to leave a word out. Results come in the sort
+                 *     order, not ranked by relevance. A venue whose question the data
+                 *     policy withholds for this request matches none.
+                 */
+                q?: string;
+                /**
+                 * @description venue (the default) orders by (venue, market_id). close_at,
+                 *     updated_at and first_seen_at (the time Skewtape first stored the
+                 *     market) order by that field. Ties are broken by (venue,
+                 *     market_id).
+                 */
+                sort?: "venue" | "close_at" | "updated_at" | "first_seen_at";
+                /**
+                 * @description asc (the default) or desc, for the sort and its tie-breakers alike.
+                 *     Rows with no value for the sort come last in both orders.
+                 */
+                order?: components["parameters"]["Order"];
                 /**
                  * @description Page size. Default 100, maximum 1,000. It may change from one page
                  *     to the next; the cursor does not depend on it.
@@ -2114,6 +2429,17 @@ export interface operations {
                 venue?: string;
                 status?: "approved" | "needs_rereview" | "retired";
                 /**
+                 * @description event_id (the default) orders by event_id; published_at orders by
+                 *     the time the matched event was first published, ties broken by
+                 *     event_id.
+                 */
+                sort?: "event_id" | "published_at";
+                /**
+                 * @description asc (the default) or desc, for the sort and its tie-breakers alike.
+                 *     Rows with no value for the sort come last in both orders.
+                 */
+                order?: components["parameters"]["Order"];
+                /**
                  * @description Page size. Default 100, maximum 1,000. It may change from one page
                  *     to the next; the cursor does not depend on it.
                  */
@@ -2227,6 +2553,17 @@ export interface operations {
                 resolution_equal?: boolean;
                 venue?: string;
                 status?: "approved" | "needs_rereview" | "retired";
+                /**
+                 * @description event_id (the default) orders by event_id; published_at orders by
+                 *     the time the matched event was first published, ties broken by
+                 *     event_id.
+                 */
+                sort?: "event_id" | "published_at";
+                /**
+                 * @description asc (the default) or desc, for the sort and its tie-breakers alike.
+                 *     Rows with no value for the sort come last in both orders.
+                 */
+                order?: components["parameters"]["Order"];
                 /**
                  * @description Page size. Default 100, maximum 1,000. It may change from one page
                  *     to the next; the cursor does not depend on it.
@@ -2389,10 +2726,27 @@ export interface operations {
             query?: {
                 /** @description Restrict to one venue, by its key. */
                 venue?: string;
-                /** @description Restrict to these market ids (at most 100). */
+                /**
+                 * @description Restrict to these market ids (at most 100). Requires venue, since
+                 *     market ids are per venue; without it, 400 invalid_request.
+                 */
                 market_id?: string[];
                 /** @description Only events created at or after this UTC time. */
                 created_since?: string;
+                /** @description Only events whose resolved_at is at or after this UTC time. */
+                resolved_after?: string;
+                /** @description Only events whose resolved_at is before this UTC time. */
+                resolved_before?: string;
+                /**
+                 * @description venue (the default) orders by (venue, market_id, seq); resolved_at
+                 *     orders by resolved_at, ties broken by (venue, market_id, seq).
+                 */
+                sort?: "venue" | "resolved_at";
+                /**
+                 * @description asc (the default) or desc, for the sort and its tie-breakers alike.
+                 *     Rows with no value for the sort come last in both orders.
+                 */
+                order?: components["parameters"]["Order"];
                 /**
                  * @description Page size. Default 100, maximum 1,000. It may change from one page
                  *     to the next; the cursor does not depend on it.

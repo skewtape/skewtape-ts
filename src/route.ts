@@ -4,8 +4,8 @@
  *
  * route() builds and checks an order, and stops there: it never signs, never
  * sends, never takes a private key, and needs no Skewtape key. Every code and
- * fee it carries is the developer's own: the Polymarket builder code, the
- * DFlow fee account and fee. Omitting them sends none, and no Skewtape value
+ * fee it carries is the developer's own: the Polymarket builder code and the
+ * Hyperliquid builder fee. Omitting them sends none, and no Skewtape value
  * exists in this package (a test scans it). The developer is responsible for
  * their users: who may trade where, and under which terms (sk.geoblock helps
  * with Polymarket's).
@@ -373,10 +373,6 @@ export const ROUTE_FIELDS = {
     "venue", "exchange", "tokenId", "side", "price", "tickSize", "maker", "size", "amount", "orderType",
     "signatureType", "signer", "builder", "metadata", "expiration", "salt", "timestampMs",
   ],
-  kalshi_dflow: [
-    "venue", "inputMint", "outputMint", "amount", "userPublicKey", "slippageBps", "predictionMarketSlippageBps",
-    "platformFeeScale", "platformFeeBps", "platformFeeMode", "feeAccount", "baseUrl",
-  ],
   hyperliquid: HYPERLIQUID_FIELDS,
 } as const;
 
@@ -477,155 +473,19 @@ export function polymarketOrder(input: PolymarketRoute): PolymarketOrder {
   );
 }
 
-// --- DFlow --------------------------------------------------------------------
-
-/**
- * The Trading API that returns the unsigned transaction: GET /order on
- * https://quote-api.dflow.net (pond.dflow.net/get-started/endpoints.md), with
- * the developer's own key in the x-api-key header ("All calls to the
- * production endpoints must use an API key", pond.dflow.net/get-started/api-key.md).
- */
-export const DFLOW_TRADING_API = "https://quote-api.dflow.net";
-export const DFLOW_API_KEY_HEADER = "x-api-key";
-/**
- * platformFeeScale: "Optional platform fee scale for World prediction market
- * swaps and async prediction market swaps, with 3 decimals ... Must be >= 0 and
- * < 1000. For example, a value of 50 means 0.050." platformFeeBps: a fixed fee
- * in basis points, for spot trades (pond.dflow.net/spot/trading/platform-fees.md).
- */
-export const DFLOW_FEE_SCALE_MAX = 999;
-export const DFLOW_FEE_BPS_MAX = 10_000;
-const DFLOW_FEE_MODES = ["outputMint", "inputMint"] as const;
-const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-function solanaAddress(name: string, value: unknown): string {
-  if (typeof value !== "string" || value.length < 32 || value.length > 44 || [...value].some((c) => !BASE58.includes(c))) {
-    throw new RouteError(`${name}: ${JSON.stringify(value)} is not a base58 Solana address`);
-  }
-  let n = 0n;
-  for (const c of value) n = n * 58n + BigInt(BASE58.indexOf(c));
-  let bytes = n === 0n ? 0 : Math.ceil(n.toString(16).length / 2);
-  bytes += value.length - value.replace(/^1+/, "").length;
-  if (bytes !== 32) throw new RouteError(`${name}: ${JSON.stringify(value)} does not decode to 32 bytes`);
-  return value;
-}
-
-/**
- * The request that returns an unsigned DFlow transaction: GET `url` with
- * `params` and your own DFlow key in the x-api-key header. The response's
- * `transaction` (base64) is for your user to sign and submit. Nothing was
- * sent: route() never calls DFlow.
- */
-export class DFlowOrderRequest {
-  readonly venue = "kalshi_dflow" as const;
-  readonly apiKeyHeader = DFLOW_API_KEY_HEADER;
-
-  constructor(
-    readonly url: string,
-    readonly params: Readonly<Record<string, string>>,
-  ) {}
-
-  get fullUrl(): string {
-    return `${this.url}?${new URLSearchParams(this.params).toString()}`;
-  }
-}
-
-/**
- * A DFlow order to build, for tokenized Kalshi outcome tokens or any DFlow
- * trade, carrying the developer's own fee (ARCHITECTURE 13.3). amount: the
- * input amount in the input mint's base units. userPublicKey: your user's
- * wallet, so the response carries the transaction to sign. platformFeeScale:
- * your fee for a prediction market swap, 0 to 999 in thousandths (DFlow's
- * platformFeeScale; its docs give no formula). Or platformFeeBps: a fixed fee
- * in basis points, DFlow's spot fee. Either needs feeAccount, your token
- * account for the fee mint (the stablecoin for a prediction market swap),
- * which must exist before the trade. With no fee, none is sent.
- */
-export interface DFlowRoute {
-  venue: "kalshi_dflow";
-  inputMint: string;
-  outputMint: string;
-  amount: number | bigint;
-  userPublicKey: string;
-  slippageBps?: number | "auto";
-  predictionMarketSlippageBps?: number;
-  platformFeeScale?: number;
-  platformFeeBps?: number;
-  platformFeeMode?: "outputMint" | "inputMint";
-  feeAccount?: string;
-  baseUrl?: string;
-}
-
-function intIn(name: string, value: unknown, max: number): number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > max) {
-    throw new RouteError(`${name}: an integer from 0 to ${max}`);
-  }
-  return value;
-}
-
-export function dflowOrder(input: DFlowRoute): DFlowOrderRequest {
-  onlyFields("kalshi_dflow", input);
-  const params: Record<string, string> = {
-    inputMint: solanaAddress("inputMint", input.inputMint),
-    outputMint: solanaAddress("outputMint", input.outputMint),
-  };
-  const amount = input.amount;
-  if (!(typeof amount === "bigint" ? amount > 0n : Number.isSafeInteger(amount) && amount > 0)) {
-    throw new RouteError("amount: a positive integer, in the input mint's base units");
-  }
-  params.amount = amount.toString();
-  params.userPublicKey = solanaAddress("userPublicKey", input.userPublicKey);
-  if (input.slippageBps !== undefined) {
-    if (input.slippageBps !== "auto") intIn('slippageBps (or "auto")', input.slippageBps, 65535);
-    params.slippageBps = String(input.slippageBps);
-  }
-  if (input.predictionMarketSlippageBps !== undefined) {
-    params.predictionMarketSlippageBps = String(intIn("predictionMarketSlippageBps", input.predictionMarketSlippageBps, 65535));
-  }
-  if (input.platformFeeScale !== undefined && input.platformFeeBps !== undefined) {
-    throw new RouteError("platformFeeScale (a prediction market swap) or platformFeeBps (spot), not both");
-  }
-  let fee = 0;
-  if (input.platformFeeScale !== undefined) {
-    fee = intIn("platformFeeScale (in thousandths, 50 is 0.050)", input.platformFeeScale, DFLOW_FEE_SCALE_MAX);
-    if (fee) params.platformFeeScale = String(fee);
-  }
-  if (input.platformFeeBps !== undefined) {
-    fee = intIn("platformFeeBps", input.platformFeeBps, DFLOW_FEE_BPS_MAX);
-    if (fee) params.platformFeeBps = String(fee);
-  }
-  if (fee && input.feeAccount === undefined) {
-    throw new RouteError("feeAccount: your token account for the fee mint; DFlow requires it with a fee");
-  }
-  if (!fee && input.feeAccount !== undefined) {
-    throw new RouteError("feeAccount without a fee: DFlow collects nothing, so send neither");
-  }
-  if (input.feeAccount !== undefined) params.feeAccount = solanaAddress("feeAccount", input.feeAccount);
-  if (input.platformFeeMode !== undefined) {
-    if (!DFLOW_FEE_MODES.includes(input.platformFeeMode)) throw new RouteError(`platformFeeMode: one of ${DFLOW_FEE_MODES.join(", ")}`);
-    params.platformFeeMode = input.platformFeeMode;
-  }
-  const base = input.baseUrl ?? DFLOW_TRADING_API;
-  if (typeof base !== "string" || !base.startsWith("https://")) throw new RouteError("baseUrl: an https URL of DFlow's Trading API");
-  return new DFlowOrderRequest(`${base.replace(/\/+$/, "")}/order`, params);
-}
-
 // --- route --------------------------------------------------------------------
 
-export type RouteInput = PolymarketRoute | DFlowRoute | HyperliquidRoute;
+export type RouteInput = PolymarketRoute | HyperliquidRoute;
 
 /**
- * An unsigned order for `venue` ("polymarket", "kalshi_dflow" or
- * "hyperliquid", a HIP-4 outcome), with the developer's own builder code or
- * fee. It never signs, never sends, and takes no private key.
+ * An unsigned order for `venue` ("polymarket" or "hyperliquid", a HIP-4
+ * outcome), with the developer's own builder code or fee. It never signs, never sends, and takes no private key.
  */
 export function route(order: PolymarketRoute): PolymarketOrder;
-export function route(order: DFlowRoute): DFlowOrderRequest;
 export function route(order: HyperliquidRoute): HyperliquidOrder;
-export function route(order: RouteInput): PolymarketOrder | DFlowOrderRequest | HyperliquidOrder;
-export function route(order: RouteInput): PolymarketOrder | DFlowOrderRequest | HyperliquidOrder {
+export function route(order: RouteInput): PolymarketOrder | HyperliquidOrder;
+export function route(order: RouteInput): PolymarketOrder | HyperliquidOrder {
   if (order.venue === "polymarket") return polymarketOrder(order);
-  if (order.venue === "kalshi_dflow") return dflowOrder(order);
   if (order.venue === "hyperliquid") return hyperliquidOrder(order);
   throw new RouteError(`venue: one of ${Object.keys(ROUTE_FIELDS).join(", ")}`);
 }

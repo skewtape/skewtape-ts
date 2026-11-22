@@ -69,6 +69,33 @@ test("selectFeeRow: by category and time, the * row as the fallback", () => {
   assert.equal(selectFeeRow(rows, "polymarket", "nfl_ncaaf", "2026-08-01T00:00:00Z"), undefined);
 });
 
+test("selectFeeRow: joined names", () => {
+  const row = (category: string, rate: number, start: string, end: string | null = null, share = 250000) => ({
+    venue: "polymarket", category, effective_from: start, effective_to: end, formula: "quadratic", rounding: "down",
+    taker_params: { rate_micros: rate, round_step_micros: 10 }, maker_rebate_params: { rebate_share_micros: share },
+  });
+  const rows = [
+    row("a", 40000, "2026-10-01T00:00:00Z"), row("b", 40000, "2026-10-05T00:00:00Z", "2026-11-01T00:00:00Z"), row("c", 50000, "2026-10-01T00:00:00Z"),
+    row("d", 40000, "2026-10-01T00:00:00Z", null, 200000), { ...row("*", 0, "2026-09-01T00:00:00Z"), formula: "zero", taker_params: {} },
+    ...["a", "b", "*"].map((name) => ({ ...row(name, 70000, "2026-10-01T00:00:00Z"), venue: "other" })),
+  ];
+  const at = "2026-10-20T00:00:00Z";
+  const got = selectFeeRow(rows, "polymarket", "a|b", at)!;
+  assert.equal(got.category, "a|b");
+  assert.equal(got.takerParams.rate_micros, 40000n);
+  const micros = (s: string) => BigInt(Date.parse(s)) * 1000n;
+  assert.equal(got.effectiveFrom, micros("2026-10-05T00:00:00Z"));
+  assert.equal(got.effectiveTo, micros("2026-11-01T00:00:00Z"));
+  const swapped = selectFeeRow(rows, "polymarket", "b|a", at)!;
+  assert.deepEqual([swapped.effectiveFrom, swapped.effectiveTo], [got.effectiveFrom, got.effectiveTo]);
+  assert.equal(selectFeeRow(rows, "polymarket", "a|b", "2026-10-02T00:00:00Z"), undefined, "before b starts");
+  assert.equal(selectFeeRow(rows, "polymarket", "a|b", "2026-11-01T00:00:00Z"), undefined, "b ended");
+  assert.equal(selectFeeRow(rows, "polymarket", "a|c", at), undefined, "another rate");
+  assert.equal(selectFeeRow(rows, "polymarket", "a|d", at), undefined, "another rebate share");
+  assert.equal(selectFeeRow(rows, "polymarket", "a|none", at), undefined, "a name with no row");
+  assert.equal(selectFeeRow(rows, "other", "a|b", at)!.category, "*", "joined names are Polymarket's: another venue's key has no row of its name");
+});
+
 test("fee errors", () => {
   const r = { venue: "v", category: "*", effective_from: "2026-01-01T00:00:00Z", formula: "quadratic", rounding: "down", taker_params: { rate_micros: 70000 }, maker_rebate_params: {} };
   assert.throws(() => takerFeeRaw(r, 0n, 0n, 6), FeeError);

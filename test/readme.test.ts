@@ -82,7 +82,7 @@ test("the README Kalshi block is the block below, and it runs against the mocks"
     const kalshi = sk.kalshi(); // public requests; with your own key: sk.kalshi({ accessKey: keyId, privateKey: pem })
 
     // The live Kalshi markets of a matched event, found by the ticker its kalshi
-    // and kalshi_dflow members share.
+    // members carry.
     const event = await sk.events.get("st_evt_00412");
     for (const market of await kalshi.marketsFor(event)) {
       console.log(market.ticker, market.status, market.yes_bid_dollars, market.yes_ask_dollars);

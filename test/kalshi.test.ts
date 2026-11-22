@@ -189,7 +189,7 @@ test("kalshi candlesticks: the series, the period and the window", async () => {
   assert.equal(seriesTickerOf("KXSAMPLETEMP-26NOV06-T50"), "KXSAMPLETEMP");
 });
 
-test("kalshi join helpers use the ticker kalshi and kalshi_dflow share", async () => {
+test("kalshi join helpers use the ticker kalshi members carry", async () => {
   const api = new KalshiMock();
   const k = client(api);
   const event = golden<MatchedEvent>("matched_event");
@@ -197,7 +197,8 @@ test("kalshi join helpers use the ticker kalshi and kalshi_dflow share", async (
   assert.equal(member.venue, "kalshi");
   const page1 = golden<Markets>("kalshi/markets_page1").markets;
   event.members[0] = { ...member, market_id: page1[0]!.ticker };
-  event.members.push({ ...member, venue: "kalshi_dflow", market_id: page1[1]!.ticker });
+  event.members.push({ ...member, market_id: page1[1]!.ticker });
+  event.members.push({ ...member, venue: "kalshi_dflow", market_id: "RETIRED-VENUE-TICKER" }); // retired 20 Nov 2026: not a Kalshi ticker
   event.members.push({ ...member, venue: "kalshi", market_id: page1[2]!.ticker, status: "inactive" });
   assert.deepEqual(k.tickers(event), [page1[0]!.ticker, page1[1]!.ticker]);
   assert.deepEqual(k.tickers(event, { includeInactive: true }), page1.map((m) => m.ticker));

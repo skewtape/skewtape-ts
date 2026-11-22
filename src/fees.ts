@@ -12,6 +12,13 @@ import { Rat, parseInt64, parseMicros } from "./exact.js";
 
 export const COLLATERAL_MICROS_DECIMALS = 6;
 export const FALLBACK_CATEGORY = "*";
+/**
+ * A Polymarket fee_category joins several rows' names ("finance|mentions")
+ * when those rows charge alike and the venue's data does not say which is the
+ * market's.
+ */
+const JOINED_VENUE = "polymarket";
+const JOINED_SEPARATOR = "|";
 const MICROS_PER_UNIT = 1_000_000n;
 
 /** A fee that cannot be computed: an unknown formula or rounding, a missing parameter, a size out of range. */
@@ -171,19 +178,52 @@ function inForce(r: FeeRow, at: bigint): boolean {
 /**
  * The row in force for a fill of venue at time at (microseconds, a Date or
  * an ISO string): the market's fee_category if a row has it, else the row
- * with category *; of several, the latest effective_from. Undefined when no
- * row applies.
+ * with category *; of several, the latest effective_from. A Polymarket
+ * fee_category that joins names ("finance|mentions") gives the terms its rows
+ * share, under the joined name, while every one of them is in force and
+ * charges alike, and never the * row. Undefined when no row applies.
  */
 export function selectFeeRow(rows: Iterable<FeeRowInput>, venue: string, category: string | null | undefined, at: bigint | Date | string): FeeRow | undefined {
   const t = typeof at === "bigint" ? at : parseMicros(at, "at");
-  const all = [...rows].map(feeRowOf);
+  const all = [...rows].map(feeRowOf).filter((r) => r.venue === venue);
+  if (venue === JOINED_VENUE && category && category.includes(JOINED_SEPARATOR)) return joinedRow(all, category, t);
   const wanted = category && category !== FALLBACK_CATEGORY ? [category, FALLBACK_CATEGORY] : [FALLBACK_CATEGORY];
   for (const cat of wanted) {
-    let best: FeeRow | undefined;
-    for (const r of all) {
-      if (r.venue === venue && r.category === cat && inForce(r, t) && (best === undefined || r.effectiveFrom > best.effectiveFrom)) best = r;
-    }
+    const best = rowInForce(all, cat, t);
     if (best) return best;
   }
   return undefined;
+}
+
+function rowInForce(rows: FeeRow[], category: string, at: bigint): FeeRow | undefined {
+  let best: FeeRow | undefined;
+  for (const r of rows) {
+    if (r.category === category && inForce(r, at) && (best === undefined || r.effectiveFrom > best.effectiveFrom)) best = r;
+  }
+  return best;
+}
+
+function joinedRow(rows: FeeRow[], key: string, at: bigint): FeeRow | undefined {
+  let out: FeeRow | undefined;
+  for (const name of key.split(JOINED_SEPARATOR)) {
+    const r = rowInForce(rows, name, at);
+    if (r === undefined || (out !== undefined && !sameTerms(out, r))) return undefined;
+    if (out === undefined) {
+      out = { ...r, category: key };
+      continue;
+    }
+    if (r.effectiveFrom > out.effectiveFrom) out.effectiveFrom = r.effectiveFrom;
+    if (r.effectiveTo !== null && (out.effectiveTo === null || r.effectiveTo < out.effectiveTo)) out.effectiveTo = r.effectiveTo;
+  }
+  return out;
+}
+
+/** Whether two rows charge alike: everything but the name, period and source. */
+function sameTerms(a: FeeRow, b: FeeRow): boolean {
+  return a.formula === b.formula && a.rounding === b.rounding && a.minFeeMicros === b.minFeeMicros && sameParams(a.takerParams, b.takerParams) && sameParams(a.makerRebateParams, b.makerRebateParams);
+}
+
+function sameParams(a: Record<string, bigint>, b: Record<string, bigint>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
