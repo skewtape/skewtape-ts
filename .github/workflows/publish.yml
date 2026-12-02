@@ -81,6 +81,23 @@ jobs:
           test -f "pkg/${tarball}"
           echo "tarball=${tarball}" >> "$GITHUB_OUTPUT"
 
+      # npm's provenance names the repository this run is in, and the
+      # registry refuses a package whose repository.url is not that one,
+      # case-sensitive (E422). Checked on the tarball before anything is
+      # signed: a refused publish still leaves its signed statement in
+      # Sigstore's public log.
+      - name: The tarball names this repository
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          want="git+${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          got="$(tar -xOzf "pkg/${TARBALL}" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).repository;process.stdout.write(r&&r.type==="git"&&typeof r.url==="string"?r.url:"")})')"
+          if [ "${got}" != "${want}" ]; then
+            echo "::error::the tarball's package.json gives repository.url \"${got}\"; npm's provenance needs \"${want}\""
+            exit 1
+          fi
+
       # The tarball that is published, installed into a new project: require
       # and import each load their own build and type-check.
       - name: Load the tarball both ways
