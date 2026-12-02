@@ -20,7 +20,7 @@ export interface paths {
          *     that change what a request gets. For a venue and a feature, take the
          *     rule for the request's country first, then the "*" rule, then the
          *     default. No API key is needed, and the answer can be cached: it holds
-         *     no market data. Placing orders is not in it, since Skewtape never
+         *     no market data. Placing orders is not in it, since skewtape never
          *     routes an order.
          */
         get: operations["getAvailability"];
@@ -46,6 +46,10 @@ export interface paths {
          *     - each History snapshot a History purchase includes
          *       (skewtape-history-YYYY-MM), for a year from the purchase; a
          *       purchase refunded, or whose payment is disputed, includes none;
+         *     - on Pro, the latest published History snapshot, for as long as the
+         *       account is on Pro: this month's, or the month before's until this
+         *       month's is published; and the snapshot of the month before the
+         *       latest, for 7 days after the latest is published;
          *     - on Builder and Pro, every published monthly delta
          *       (skewtape-delta-YYYY-MM).
          *     locked_bundles lists what a higher plan unlocks.
@@ -120,8 +124,12 @@ export interface paths {
          *     fetch it with a plain HTTP client.
          *
          *     A bundle your plan or purchases do not include is 403
-         *     forbidden_plan, with error.plan naming the plan that unlocks it; an
-         *     unknown bundle, or a path its manifest does not list, is 404. A
+         *     forbidden_plan, with error.plan naming the plan that unlocks it (for
+         *     a snapshot, history, or pro for the latest ones while History is not
+         *     sold); an unknown bundle, or a path its manifest does not list, is
+         *     404. On Pro an older snapshot than the latest is 403 unless it was
+         *     bought: a new month's snapshot replaces the one before it, which
+         *     stays open for 7 days so that a download under way can finish. A
          *     bundle the data policy now withholds more of than when it was
          *     published is 403 blocked, with error.block_reason_code.
          *
@@ -451,7 +459,7 @@ export interface paths {
         };
         /**
          * Get the context of a quote on one matched event
-         * @description The one Skewtape call in sk.quote: one matched event's
+         * @description The one skewtape call in sk.quote: one matched event's
          *     active members, each with the tokens of its outcomes, its outcome
          *     map, its market's fee category and the fee row that prices it at
          *     as_of, and the event's resolution_equal and rule_note. It carries no
@@ -511,12 +519,12 @@ export interface paths {
         };
         /**
          * List enabled venues
-         * @description Every venue Skewtape serves: its key, whether it is in beta, notices
+         * @description Every venue skewtape serves: its key, whether it is in beta, notices
          *     about its data (flags), the rights and earliest history of each kind
          *     of data, and how many of its closed markets have a final resolution.
-         *     Not paged. `planned` lists the venues Skewtape plans to serve and does
+         *     Not paged. `planned` lists the venues skewtape plans to serve and does
          *     not serve yet, with their identity only; each moves to `data` once
-         *     Skewtape serves it.
+         *     skewtape serves it.
          */
         get: operations["listVenues"];
         put?: never;
@@ -550,7 +558,7 @@ export interface components {
             default: "allow";
             features: components["schemas"]["AvailabilityFeature"][];
             /**
-             * @description The policy's name. embedded is production's, open staging's (no rule).
+             * @description The policy's name: embedded is the service's own policy; open allows every venue on every action, with no rule.
              * @example embedded
              */
             policy: string;
@@ -619,7 +627,11 @@ export interface components {
             bundles: components["schemas"]["Bundle"][];
             /**
              * @description Bundles locked behind a higher plan, for the upgrade prompt.
-             *     Free always receives History and Builder entries here.
+             *     Free receives History (while checkout sells it) and Builder
+             *     entries, History a Builder entry, and Builder, while a snapshot
+             *     it did not buy is the latest published, an entry for it: plan is
+             *     pro, which includes it, and the description names History too
+             *     while checkout sells it.
              */
             locked_bundles: components["schemas"]["LockedBundle"][];
         };
@@ -1029,20 +1041,20 @@ export interface components {
             fee_category?: string | null;
             /**
              * Format: date-time
-             * @description Time Skewtape first stored this market, UTC: what
+             * @description Time skewtape first stored this market, UTC: what
              *     sort=first_seen_at orders by.
              * @example 2026-11-01T09:12:03Z
              */
             first_seen_at: string;
             /**
              * Format: date-time
-             * @description The first fill Skewtape holds for the market, UTC, not the venue's own record. Null for a market with no fill, and for every market of a venue whose fills Skewtape has not indexed yet.
+             * @description The first fill skewtape holds for the market, UTC, not the venue's own record. Null for a market with no fill, and for every market of a venue whose fills skewtape has not indexed yet.
              * @example 2026-11-01T09:14:52Z
              */
             first_trade_at?: string | null;
             /**
              * Format: date-time
-             * @description The latest fill Skewtape holds for the market, UTC, not the venue's own record. Null for a market with no fill, and for every market of a venue whose fills Skewtape has not indexed yet.
+             * @description The latest fill skewtape holds for the market, UTC, not the venue's own record. Null for a market with no fill, and for every market of a venue whose fills skewtape has not indexed yet.
              * @example 2026-11-03T09:58:41Z
              */
             last_trade_at?: string | null;
@@ -1060,7 +1072,7 @@ export interface components {
             /** @description Selectable outcomes with labels and token ids. */
             outcomes: components["schemas"]["Outcome"][];
             /**
-             * @description Markers Skewtape sets on a market to treat with care, such as oracle_unlisted (a Polymarket condition prepared by an oracle outside the listed set) or migration (a Polymarket Protocol V2 market that stands for an older one). Empty when there are none.
+             * @description Markers skewtape sets on a market to treat with care, such as oracle_unlisted (a Polymarket condition prepared by an oracle outside the listed set) or migration (a Polymarket Protocol V2 market that stands for an older one). Empty when there are none.
              * @example []
              */
             quality_flags: string[];
@@ -1115,7 +1127,7 @@ export interface components {
             /**
              * @description The venue's own grouping key for sibling markets, when it
              *     publishes one: for Polymarket, the id of the event or of the
-             *     neg-risk group the market belongs to. Not a Skewtape matched
+             *     neg-risk group the market belongs to. Not a skewtape matched
              *     event id.
              */
             venue_event_id?: string | null;
@@ -1613,7 +1625,7 @@ export interface components {
             outcome?: string | null;
             /**
              * Format: date-time
-             * @description Time associated with this resolution step, UTC.
+             * @description Time associated with this resolution step, UTC. Polymarket US publishes no settlement time, so for its rows this is the scheduled settlement bound: the earlier of the market's close time and its last update at the venue.
              * @example 2026-11-03T10:06:17.298554Z
              */
             resolved_at?: string | null;
@@ -1706,7 +1718,7 @@ export interface components {
         VenueKindRights: {
             /**
              * Format: date-time
-             * @description Earliest time Skewtape holds this kind from, or null when unknown.
+             * @description Earliest time skewtape holds this kind from, or null when unknown.
              * @example 2020-09-01T00:00:00Z
              */
             history_from?: string | null;
@@ -1739,7 +1751,7 @@ export interface components {
              */
             geoblock_policy: string;
             /**
-             * @description Venues Skewtape plans to serve and does not serve yet, listed
+             * @description Venues skewtape plans to serve and does not serve yet, listed
              *     alongside `data`, which holds only the venues it serves. Identity
              *     fields only: no rights, history or coverage. Empty when none is
              *     planned.
@@ -2300,7 +2312,7 @@ export interface operations {
                 q?: string;
                 /**
                  * @description venue (the default) orders by (venue, market_id). close_at,
-                 *     updated_at and first_seen_at (the time Skewtape first stored the
+                 *     updated_at and first_seen_at (the time skewtape first stored the
                  *     market) order by that field. Ties are broken by (venue,
                  *     market_id).
                  */

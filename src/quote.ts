@@ -117,12 +117,10 @@ function fetchFailure(err: unknown): string {
  * past six decimals, and sizes down, so a quote never counts on more than the
  * book holds.
  *
- * TODO(decision): the shape is the CLOB's book as the market channel's book
- * event carries it (tape internal/venue/polymarket/live.go); the REST page
- * could not be read on 14 Nov 2026 (docs.polymarket.com served an expired
- * certificate). A staging recording of one /book reply confirms it, and shows
- * whether the CLOB answers 404 for a token with no book (a closed market),
- * which would then read as an empty book, not unreachable.
+ * The shape is the CLOB's book as its market channel's book event carries
+ * it; Polymarket's REST reference for /book could not be read when this was
+ * written (14 Nov 2026). An answer other than 200, a 404 for a token with no
+ * book (a closed market) included, reads as unreachable.
  */
 export const readPolymarketBook: BookReader = async (request, fetchImpl) => {
   const url = `${POLYMARKET_CLOB_URL}/book?token_id=${encodeURIComponent(request.tokenId)}`;

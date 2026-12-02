@@ -1,6 +1,6 @@
 # skewtape
 
-Prediction-market data from every venue Skewtape serves, in one schema: markets, fills, candles, fees and resolutions, with matched events that link the same question across venues. This is the TypeScript client for the [Skewtape API](https://docs.skewtape.com), for Node 20 and later. It loads by `import { Skewtape } from "skewtape"` or by `const { Skewtape } = require("skewtape")`, each with its own types: npm installs an ESM build and a CommonJS build of the same code. A program that loads both holds two copies, so an error from one is not an `instanceof` the other's classes: load it one way in a program.
+Prediction-market data from every venue skewtape serves, in one schema: markets, fills, candles, fees and resolutions, with matched events that link the same question across venues. This is the TypeScript client for the [skewtape API](https://docs.skewtape.com), for Node 20 and later. It loads by `import { Skewtape } from "skewtape"` or by `const { Skewtape } = require("skewtape")`, each with its own types: npm installs an ESM build and a CommonJS build of the same code. A program that loads both holds two copies, so an error from one is not an `instanceof` the other's classes: load it one way in a program.
 
 ```bash
 npm install skewtape
@@ -62,7 +62,7 @@ for (const warning of q.warnings) console.log("warning:", warning);
 
 ## Backtest: fee-aware P&L on the record
 
-`sk.backtest(trades)` replays trades you supply over the history Skewtape records and gives their P&L before and after fees. It is arithmetic on history: it forecasts nothing, suggests no trade and optimises nothing.
+`sk.backtest(trades)` replays trades you supply over the history skewtape records and gives their P&L before and after fees. It is arithmetic on history: it forecasts nothing, suggests no trade and optimises nothing.
 
 ```ts
 // Two trades on a real Kalshi market that resolved yes on 3 Nov 2026; the prices are illustrative, not the market's.
@@ -81,7 +81,7 @@ for (const position of result.positions) console.log(position.token_id, position
 - **What it reads.** The fee rows of the trades' venues, their markets and those markets' resolutions (a request per 100 markets), and the history windows above. Pass any of them (`fees`, `markets`, `resolutions`, `fills`, `candles`) to read nothing for it.
 - **Fees.** The schedule row in force for the market's `fee_category` at the trade's time, as on [Fees](https://docs.skewtape.com/fees); `role: "maker"` pays the maker fee where the venue charges one. A trade no row covers is refused, and the error names it. Where the data policy withholds a market's `fee_category` (the market row reads `blocked` true), give it on the trade (`fee_category`), or pass `onMissingFee: "zero"` to count the fee as zero with a warning.
 - **Value.** At `asOf` (now by default), each position is worth what its market resolved to (1 a share for the outcome it resolved to, 0 for the other), or, still open, the last price on record. A market whose current word is a reversal (it resolved, then the venue's word changed) is valued as open, at the last price on record, so it needs the history read on its window. A voided market is valued only with `voidPayout`, since what a venue pays on a void is its rule. Nothing after `asOf` is read.
-- **Exact.** Amounts are bigints in raw units (`totals.decimals`), prices exact fractions as strings; `backtestToJSON(result)` gives plain numbers. `runBacktest(...)` is the same arithmetic over data you pass in, with no request. `conformance/backtest.json` pins it; the Python SDK passes the same vectors, and every fee in them is checked against Skewtape's own fee code. `takerFeeRaw`, `makerFeeRaw` and `selectFeeRow` are exported for fills you price yourself.
+- **Exact.** Amounts are bigints in raw units (`totals.decimals`), prices exact fractions as strings; `backtestToJSON(result)` gives plain numbers. `runBacktest(...)` is the same arithmetic over data you pass in, with no request. `conformance/backtest.json` pins it; the Python SDK passes the same vectors, and every fee in them is checked against skewtape's own fee code. `takerFeeRaw`, `makerFeeRaw` and `selectFeeRow` are exported for fills you price yourself.
 
 ## Live feed
 
@@ -103,7 +103,7 @@ for await (const msg of stream) {
 
 ## Kalshi, live and optional
 
-Skewtape's Kalshi data (markets, fills, candles, resolutions) comes from the calls above, under the Kalshi data licence. `sk.kalshi()` is something else: an optional live client that calls Kalshi's Trade API from your machine, under your own Kalshi membership, for a reading of the live venue beside that history. It is read only, writes nothing to disk, and never talks to a Skewtape host.
+skewtape's Kalshi data (markets, fills, candles, resolutions) comes from the calls above, under the Kalshi data licence. `sk.kalshi()` is something else: an optional live client that calls Kalshi's Trade API from your machine, under your own Kalshi membership, for a reading of the live venue beside that history. It is read only, writes nothing to disk, and never talks to a skewtape host.
 
 ```ts
 const kalshi = sk.kalshi(); // public requests; with your own key: sk.kalshi({ accessKey: keyId, privateKey: pem })
@@ -128,12 +128,12 @@ const sticks = await kalshi.candlesticks("KXKBORFI-26NOV030430SAMKTW-Y", { perio
 - `kalshi.markets({ status, seriesTicker, eventTicker, tickers })`, `kalshi.market(ticker)`, `kalshi.trades({ ticker, since, until })`, `kalshi.orderbook(ticker, { depth })` and `kalshi.candlesticks(ticker, { period, since, until })` (`1m`, `1h` or `1d`; a Kalshi `1d` stick is a New York day). `kalshi.tickers(event)` and `kalshi.marketsFor(event)` read a matched event's `kalshi` members, whose `market_id` is the Kalshi ticker.
 - Prices and counts are Kalshi's own strings; every row keeps the whole JSON object in `raw`.
 - Kalshi serves older trades and settled markets from its `/historical` routes, past a cutoff that moves, and this client does not call them: for that history use `sk.fills` and `sk.markets`.
-- Your key goes in the options, from wherever you keep it; the client reads no environment variable. With one, every request is signed as Kalshi's docs describe (Ed25519 or RSA, through `node:crypto`) and counts against your account's rate-limit tier. Without one the calls are public requests. Kalshi's terms and rate limits apply to them, not your Skewtape plan.
+- Your key goes in the options, from wherever you keep it; the client reads no environment variable. With one, every request is signed as Kalshi's docs describe (Ed25519 or RSA, through `node:crypto`) and counts against your account's rate-limit tier. Without one the calls are public requests. Kalshi's terms and rate limits apply to them, not your skewtape plan.
 - A `429` is retried with a backoff (0.5, 1 and 2 seconds); a request past `timeout` (30 seconds by default) and any other error throw `KalshiError`, a `SkewtapeError` with Kalshi's `code`, `message` and `details`.
 
 ## Routing an order with your own code
 
-`route(...)` (also `sk.route`) builds an unsigned order and stops there: it never signs, never sends, never takes a private key, and needs no Skewtape key. The builder code or fee it carries is yours; omit it and the order carries none. The package holds no Skewtape code or account, and a test keeps it that way.
+`route(...)` (also `sk.route`) builds an unsigned order and stops there: it never signs, never sends, never takes a private key, and needs no skewtape key. The builder code or fee it carries is yours; omit it and the order carries none. The package holds no skewtape code or account, and a test keeps it that way.
 
 ```ts
 import { geoblock, hyperliquidApproveBuilderFee, route } from "skewtape";
@@ -170,4 +170,4 @@ const where = await geoblock.polymarket(); // "allowed", "blocked" or "unknown"
 
 ## Licence
 
-MIT, copyright 2026 Blockbrainers SAS (Skewtape): see [LICENSE](LICENSE).
+MIT, copyright 2026 Blockbrainers SAS (skewtape): see [LICENSE](LICENSE).
