@@ -814,7 +814,7 @@ export interface components {
              * @example quadratic
              * @enum {string}
              */
-            formula: "quadratic" | "complement" | "flat_bps" | "zero";
+            formula: "quadratic" | "complement" | "flat_bps" | "min_price" | "zero";
             /**
              * @description Maker rebate parameters in micro-units keyed by name.
              * @example {

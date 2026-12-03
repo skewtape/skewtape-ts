@@ -103,6 +103,14 @@ export function exactFee(formula: string, params: Record<string, bigint>, size: 
       if (bps < 0n) throw new FeeError("bps must be >= 0");
       return new Rat(notional * bps, 10_000n);
     }
+    case "min_price": {
+      // rate x size x min(p, 1 - p): the fee on the cheaper side's price (predict.fun).
+      const rate = params.rate_micros;
+      if (rate === undefined) throw new FeeError("min_price needs rate_micros");
+      if (rate < 0n) throw new FeeError("rate_micros must be >= 0");
+      const cheaper = notional < size - notional ? notional : size - notional;
+      return new Rat(rate * cheaper, MICROS_PER_UNIT);
+    }
     case "zero":
       return new Rat(0n);
     default:

@@ -90,7 +90,7 @@ for (const position of result.positions) console.log(position.token_id, position
 ```ts
 import { WebSocket } from "ws"; // Node 20 only
 
-const stream = sk.stream({ topics: ["trades"], venues: ["kalshi"], WebSocket });
+const stream = sk.stream({ topics: ["trades"], venues: ["limitless"], WebSocket });
 for await (const msg of stream) {
   if (msg.op === "event" && msg.kind === "trade") {
     const fill = msg.payload as { market_id: string; price: number; size_raw: number };
