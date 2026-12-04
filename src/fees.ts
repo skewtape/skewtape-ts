@@ -111,6 +111,14 @@ export function exactFee(formula: string, params: Record<string, bigint>, size: 
       const cheaper = notional < size - notional ? notional : size - notional;
       return new Rat(rate * cheaper, MICROS_PER_UNIT);
     }
+    case "notional_quadratic": {
+      // rate x notional x p x (1 - p): the quadratic curve on the notional (Opinion).
+      const rate = params.rate_micros;
+      if (rate === undefined) throw new FeeError("notional_quadratic needs rate_micros");
+      if (rate < 0n) throw new FeeError("rate_micros must be >= 0");
+      if (rate === 0n || notional === 0n || notional === size) return new Rat(0n);
+      return new Rat(rate * notional * notional * (size - notional), size * size * MICROS_PER_UNIT);
+    }
     case "zero":
       return new Rat(0n);
     default:

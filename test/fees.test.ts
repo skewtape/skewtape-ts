@@ -107,5 +107,7 @@ test("fee errors", () => {
   assert.throws(() => takerFeeRaw({ ...r, taker_params: { rate_micros: 70000, round_step_micros: 3 } }, 10n, 5n, 4), FeeError);
   assert.throws(() => takerFeeRaw({ ...r, formula: "min_price", taker_params: {} }, 10n, 5n, 6), /min_price needs rate_micros/);
   assert.throws(() => takerFeeRaw({ ...r, formula: "min_price", taker_params: { rate_micros: -1 } }, 10n, 5n, 6), /rate_micros must be >= 0/);
+  assert.throws(() => takerFeeRaw({ ...r, formula: "notional_quadratic", taker_params: {} }, 10n, 5n, 6), /notional_quadratic needs rate_micros/);
+  assert.throws(() => takerFeeRaw({ ...r, formula: "notional_quadratic", taker_params: { rate_micros: -1 } }, 10n, 5n, 6), /rate_micros must be >= 0/);
   assert.equal(makerFeeRaw(r, 10_000_000n, 5_000_000n, 6), 0n, "no maker rate: no maker fee");
 });

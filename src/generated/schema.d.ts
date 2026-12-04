@@ -86,7 +86,9 @@ export interface paths {
          *     history; to is exclusive and must be after from. With venue alone,
          *     from and to are at most 7 days apart. Candles count each trade once
          *     (an order book match's maker legs, a market maker trade's one row)
-         *     and arrive within an hour. event_id resolves an approved matched event
+         *     and arrive within an hour of the end of the UTC hour that holds their
+         *     bucket; a candle whose bucket has not ended is not served. event_id
+         *     resolves an approved matched event
          *     the caller can see and reads its active members only; members outside
          *     the plan's candle venues are left out, and members whose venue the
          *     data policy blocks for the request contribute no rows. A missing or
@@ -814,7 +816,7 @@ export interface components {
              * @example quadratic
              * @enum {string}
              */
-            formula: "quadratic" | "complement" | "flat_bps" | "min_price" | "zero";
+            formula: "quadratic" | "complement" | "flat_bps" | "min_price" | "notional_quadratic" | "zero";
             /**
              * @description Maker rebate parameters in micro-units keyed by name.
              * @example {
@@ -1042,7 +1044,10 @@ export interface components {
             /**
              * Format: date-time
              * @description Time skewtape first stored this market, UTC: what
-             *     sort=first_seen_at orders by.
+             *     sort=first_seen_at orders by. On Limitless, Myriad and
+             *     Predict.fun, whose markets are read from a chain, it is the time
+             *     the market was created on chain, which can be before skewtape
+             *     read it.
              * @example 2026-11-01T09:12:03Z
              */
             first_seen_at: string;
@@ -2313,7 +2318,8 @@ export interface operations {
                 /**
                  * @description venue (the default) orders by (venue, market_id). close_at,
                  *     updated_at and first_seen_at (the time skewtape first stored the
-                 *     market) order by that field. Ties are broken by (venue,
+                 *     market or, on a venue read from a chain, the time it was created
+                 *     there) order by that field. Ties are broken by (venue,
                  *     market_id).
                  */
                 sort?: "venue" | "close_at" | "updated_at" | "first_seen_at";
