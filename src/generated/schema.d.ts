@@ -86,8 +86,9 @@ export interface paths {
          *     history; to is exclusive and must be after from. With venue alone,
          *     from and to are at most 7 days apart. Candles count each trade once
          *     (an order book match's maker legs, a market maker trade's one row)
-         *     and arrive within an hour of the end of the UTC hour that holds their
-         *     bucket; a candle whose bucket has not ended is not served. event_id
+         *     and usually arrive within an hour of the end of the UTC hour that
+         *     holds their bucket, later when a venue's trades are read late; a
+         *     candle whose bucket has not ended is not served. event_id
          *     resolves an approved matched event
          *     the caller can see and reads its active members only; members outside
          *     the plan's candle venues are left out, and members whose venue the
@@ -378,6 +379,19 @@ export interface paths {
          *     active member), status. Free and History keep events whose resolves_at
          *     is null or at most 30 days in the past. Plans see status approved
          *     only.
+         *     Link flags: each event carries links, one per two active members,
+         *     with ten flags that say what the two markets agree on (same_subject,
+         *     same_measure, same_comparator, same_threshold, same_day, same_time,
+         *     same_source, same_outcomes, same_void_rules, same_other_terms). Each
+         *     flag is also a filter, and any mix of them must all hold: true keeps
+         *     the events whose every link has the flag true, false those with at
+         *     least one link where it is false. An event where the flag is null
+         *     (not known) on a link, and false on none, matches neither true nor
+         *     false, and an event with no link on record matches neither.
+         *     matched_after_resolution says whether an event was first published
+         *     after every member market already had its final word: historical
+         *     matching makes such events, and a late review can. It is also a
+         *     filter.
          */
         get: operations["listMatchedEvents"];
         put?: never;
@@ -816,7 +830,7 @@ export interface components {
              * @example quadratic
              * @enum {string}
              */
-            formula: "quadratic" | "complement" | "flat_bps" | "min_price" | "notional_quadratic" | "zero";
+            formula: "quadratic" | "complement" | "flat_bps" | "min_price" | "notional_quadratic" | "cent_bucket_bps" | "zero";
             /**
              * @description Maker rebate parameters in micro-units keyed by name.
              * @example {
@@ -956,11 +970,11 @@ export interface components {
              */
             schema_version: string;
             /**
-             * @description Buy or sell from the taker view.
+             * @description Buy or sell from the taker view; unknown when the venue publishes no side for its trades. More values may be added: a client keeps one it does not know as it is.
              * @example buy
              * @enum {string}
              */
-            side: "buy" | "sell";
+            side: "buy" | "sell" | "unknown";
             /**
              * Format: int64
              * @description Exact size in venue raw units.
@@ -1158,6 +1172,28 @@ export interface components {
              * @example st_evt_00412
              */
             event_id: string;
+            /**
+             * @description The links between this event's active members, one per two
+             *     members, ordered by a then b (venue, then market id, in byte
+             *     order): one link for two
+             *     members, three for three. Two members the matcher has not
+             *     compared yet have a link whose every flag is null. Empty when
+             *     no link is on record for the event: a retired event. Added in
+             *     schema 1.15.0.
+             */
+            links: components["schemas"]["MatchedEventLink"][];
+            /**
+             * @description True when this matched event was first published after every
+             *     member market already had its final word (resolved or voided):
+             *     the match was made once the outcomes were known, by historical
+             *     matching or by a late review. False for an event published while
+             *     a member was still open. Set once, at first publication, and
+             *     never moved. A backtest that must not use a match nobody had
+             *     while the markets traded keeps the events where it is false.
+             *     Added in schema 1.17.0.
+             * @example false
+             */
+            matched_after_resolution: boolean;
             /** @description Member markets, at least two. */
             members: components["schemas"]["MatchedEventMember"][];
             /**
@@ -1185,7 +1221,7 @@ export interface components {
              * @example true
              */
             resolution_equal: boolean;
-            /** @description Source text the event resolves on. */
+            /** @description The source the event resolves on, in a member's own words from its question or rules, as the matcher read them. It is the source named by the member question_canonical was first written from, or, when that member names none, by the first other active member that does. When members name different sources, rule_note and rule_variant_notes say so. Null when no member names one, or when no member whose question and rules_text the data policy ships for this request states those words. */
             resolution_source?: string | null;
             /**
              * Format: date-time
@@ -1200,7 +1236,10 @@ export interface components {
              */
             reviewed_at: string;
             /**
-             * @description Name or id of the reviewer who approved this matched event.
+             * @description Who approved this matched event: auto: and the policy version when it
+             *     was published automatically, agent: and a model's name when a
+             *     reviewing model approved it, or skewtape review when a person did.
+             *     It names the role, never the person.
              * @example auto:1
              */
             reviewer: string;
@@ -1236,6 +1275,93 @@ export interface components {
              * @example 2026-11-02T03:12:44Z
              */
             updated_at: string;
+        };
+        /**
+         * @description One link of a matched event: two of its active members and what the
+         *     two markets agree on, as ten flags. A flag is true when nothing found
+         *     differs on that aspect. It is false when a difference is stated on
+         *     it: one of the matcher's models names it, with quotes the matcher
+         *     checked word for word, or an exact check of code finds one (the two
+         *     deadlines, the two thresholds' numbers after unit conversion, the
+         *     numbers of outcomes). It is null when it is not known: the code
+         *     could not compare the aspect, the two markets word it differently
+         *     and no model settles it, or the answer that would say is not there.
+         *     The code's reading of words alone (two subjects, measures, sources
+         *     or comparators that read differently) never makes a flag false. An
+         *     aspect neither market has is true (two markets with no threshold do
+         *     not differ in threshold). The flags are derived by code
+         *     from what the matcher stored when it compared the two markets. They
+         *     describe the link: resolution_equal, confidence and membership do
+         *     not read them, and a flag can be false on an event that resolves
+         *     equally.
+         */
+        MatchedEventLink: {
+            /**
+             * @description Key (venue:market_id) of one of the two members, the first of the two by venue then market id, in byte order.
+             * @example kalshi:KXKBORFI-26NOV030430SAMKTW-Y
+             */
+            a: string;
+            /**
+             * @description Key (venue:market_id) of the other member.
+             * @example polymarket:0x8b2e5f0c4d7a19e3b6f2c8a0d4e7b1f39c5a2d8e6b0f4c7a1d9e3b5f8c2a6d40
+             */
+            b: string;
+            /**
+             * Format: int32
+             * @description Version of the rule that derived this link's flags. A change to a flag's rule raises it and every link is derived again, so two snapshots of the data show when the derivation changed.
+             * @example 1
+             */
+            flags_version: number;
+            /**
+             * @description The same comparison, directly or as exact complements (above against at or below, the outcome maps crossed). Two comparators that read as two comparisons (above against at or above) are never false on that reading alone. Null when not known.
+             * @example true
+             */
+            same_comparator: boolean | null;
+            /**
+             * @description The two deadlines are written on one calendar day, each in its own time zone. Null when not known.
+             * @example true
+             */
+            same_day: boolean | null;
+            /**
+             * @description The same quantity is read: a close on both, not a close against a daily high. Null when not known.
+             * @example true
+             */
+            same_measure: boolean | null;
+            /**
+             * @description No difference outside the nine aspects of the other flags, and none a model names in how the deadline is written where the two deadlines are one instant. Null when not known.
+             * @example true
+             */
+            same_other_terms: boolean | null;
+            /**
+             * @description The same outcomes, mapped one to one. Null when not known.
+             * @example true
+             */
+            same_outcomes: boolean | null;
+            /**
+             * @description The same settlement source. Two source names that differ in words are never false on that reading alone. Null when not known.
+             * @example false
+             */
+            same_source: boolean | null;
+            /**
+             * @description The same thing is asked about. Null when not known.
+             * @example true
+             */
+            same_subject: boolean | null;
+            /**
+             * @description The same number after unit conversion. True when neither market has a threshold. Null when not known.
+             * @example true
+             */
+            same_threshold: boolean | null;
+            /**
+             * @description The two deadlines are one instant, at most one minute apart. Where both deadlines are known as instants, the instants alone decide it. Null when not known.
+             * @example true
+             */
+            same_time: boolean | null;
+            /**
+             * @description The same rules for voiding or refunding. Null when not known.
+             * @example true
+             */
+            same_void_rules: boolean | null;
         };
         MatchedEventList: {
             data: components["schemas"]["MatchedEvent"][];
@@ -1331,6 +1457,24 @@ export interface components {
              * @example 0.96
              */
             confidence: number;
+            /**
+             * @description The link between the two members, with its ten flags. Empty
+             *     when no link is on record for the event: a retired event. Added
+             *     in schema 1.15.0.
+             */
+            links: components["schemas"]["MatchedEventLink"][];
+            /**
+             * @description True when this matched event was first published after every
+             *     member market already had its final word (resolved or voided):
+             *     the match was made once the outcomes were known, by historical
+             *     matching or by a late review. False for an event published while
+             *     a member was still open. Set once, at first publication, and
+             *     never moved. A backtest that must not use a match nobody had
+             *     while the markets traded keeps the events where it is false.
+             *     Added in schema 1.17.0.
+             * @example false
+             */
+            matched_after_resolution: boolean;
             /** @description The two active member markets. */
             members: components["schemas"]["PairMember"][];
             /**
@@ -1366,7 +1510,10 @@ export interface components {
              */
             reviewed_at: string;
             /**
-             * @description Name or id of the reviewer who approved this pair.
+             * @description Who approved this pair: auto: and the policy version when it
+             *     was published automatically, agent: and a model's name when a
+             *     reviewing model approved it, or skewtape review when a person did.
+             *     It names the role, never the person.
              * @example auto:1
              */
             reviewer: string;
@@ -1657,7 +1804,12 @@ export interface components {
              */
             source_ref?: string | null;
             /**
-             * @description Source text that explains the resolution step.
+             * @description Text the venue gives on this step: Kalshi's market rules; on
+             *     Limitless, Myriad, Opinion, Polymarket and predict.fun, whose steps
+             *     carry no text of their own, the market's rules as skewtape stored
+             *     them; on Polymarket US the settlement price it read; on Hyperliquid
+             *     its settlement details. Null where there is none, and where the
+             *     data policy withholds the venue's rules_text for your request.
              * @example If either team scores a run in the first inning of the Samsung Lions vs KT Wiz professional Korea KBO baseball game originally scheduled for Nov 3, 2026 at 4:30 AM EST, then the market resolves to Yes.
              *
              *     Kalshi is not affiliated, associated, authorized, endorsed by, or in any way officially connected with the Governing League. All trademarks, logos, and brand names are the property of their respective owners.
@@ -1882,10 +2034,87 @@ export interface components {
          */
         Limit: number;
         /**
+         * @description true keeps the matched events first published after every member
+         *     market already had its final word (resolved or voided); false keeps
+         *     those published while a member was still open. A backtest that must
+         *     not use a match nobody had while the markets traded passes false.
+         */
+        MatchedAfterResolution: boolean;
+        /**
          * @description asc (the default) or desc, for the sort and its tie-breakers alike.
          *     Rows with no value for the sort come last in both orders.
          */
         Order: "asc" | "desc";
+        /**
+         * @description Link flag filter. true keeps the matched events whose every link has
+         *     same_comparator true; false keeps those with at least one link where it
+         *     is false. An event where it is null on a link and false on none is
+         *     in neither, and so is an event with no link on record. The flag: The same comparison, directly or as exact complements (above against at or below, the outcome maps crossed). Two comparators that read as two comparisons (above against at or above) are never false on that reading alone.
+         */
+        SameComparator: boolean;
+        /**
+         * @description Link flag filter. true keeps the matched events whose every link has
+         *     same_day true; false keeps those with at least one link where it
+         *     is false. An event where it is null on a link and false on none is
+         *     in neither, and so is an event with no link on record. The flag: The two deadlines are written on one calendar day, each in its own time zone.
+         */
+        SameDay: boolean;
+        /**
+         * @description Link flag filter. true keeps the matched events whose every link has
+         *     same_measure true; false keeps those with at least one link where it
+         *     is false. An event where it is null on a link and false on none is
+         *     in neither, and so is an event with no link on record. The flag: The same quantity is read: a close on both, not a close against a daily high.
+         */
+        SameMeasure: boolean;
+        /**
+         * @description Link flag filter. true keeps the matched events whose every link has
+         *     same_other_terms true; false keeps those with at least one link where it
+         *     is false. An event where it is null on a link and false on none is
+         *     in neither, and so is an event with no link on record. The flag: No difference outside the nine aspects of the other flags, and none a model names in how the deadline is written where the two deadlines are one instant.
+         */
+        SameOtherTerms: boolean;
+        /**
+         * @description Link flag filter. true keeps the matched events whose every link has
+         *     same_outcomes true; false keeps those with at least one link where it
+         *     is false. An event where it is null on a link and false on none is
+         *     in neither, and so is an event with no link on record. The flag: The same outcomes, mapped one to one.
+         */
+        SameOutcomes: boolean;
+        /**
+         * @description Link flag filter. true keeps the matched events whose every link has
+         *     same_source true; false keeps those with at least one link where it
+         *     is false. An event where it is null on a link and false on none is
+         *     in neither, and so is an event with no link on record. The flag: The same settlement source. Two source names that differ in words are never false on that reading alone.
+         */
+        SameSource: boolean;
+        /**
+         * @description Link flag filter. true keeps the matched events whose every link has
+         *     same_subject true; false keeps those with at least one link where it
+         *     is false. An event where it is null on a link and false on none is
+         *     in neither, and so is an event with no link on record. The flag: The same thing is asked about.
+         */
+        SameSubject: boolean;
+        /**
+         * @description Link flag filter. true keeps the matched events whose every link has
+         *     same_threshold true; false keeps those with at least one link where it
+         *     is false. An event where it is null on a link and false on none is
+         *     in neither, and so is an event with no link on record. The flag: The same number after unit conversion. True when neither market has a threshold.
+         */
+        SameThreshold: boolean;
+        /**
+         * @description Link flag filter. true keeps the matched events whose every link has
+         *     same_time true; false keeps those with at least one link where it
+         *     is false. An event where it is null on a link and false on none is
+         *     in neither, and so is an event with no link on record. The flag: The two deadlines are one instant, at most one minute apart. Where both deadlines are known as instants, the instants alone decide it.
+         */
+        SameTime: boolean;
+        /**
+         * @description Link flag filter. true keeps the matched events whose every link has
+         *     same_void_rules true; false keeps those with at least one link where it
+         *     is false. An event where it is null on a link and false on none is
+         *     in neither, and so is an event with no link on record. The flag: The same rules for voiding or refunding.
+         */
+        SameVoidRules: boolean;
     };
     requestBodies: never;
     headers: {
@@ -2453,6 +2682,83 @@ export interface operations {
                  */
                 sort?: "event_id" | "published_at";
                 /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_subject true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same thing is asked about.
+                 */
+                same_subject?: components["parameters"]["SameSubject"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_measure true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same quantity is read: a close on both, not a close against a daily high.
+                 */
+                same_measure?: components["parameters"]["SameMeasure"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_comparator true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same comparison, directly or as exact complements (above against at or below, the outcome maps crossed). Two comparators that read as two comparisons (above against at or above) are never false on that reading alone.
+                 */
+                same_comparator?: components["parameters"]["SameComparator"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_threshold true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same number after unit conversion. True when neither market has a threshold.
+                 */
+                same_threshold?: components["parameters"]["SameThreshold"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_day true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The two deadlines are written on one calendar day, each in its own time zone.
+                 */
+                same_day?: components["parameters"]["SameDay"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_time true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The two deadlines are one instant, at most one minute apart. Where both deadlines are known as instants, the instants alone decide it.
+                 */
+                same_time?: components["parameters"]["SameTime"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_source true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same settlement source. Two source names that differ in words are never false on that reading alone.
+                 */
+                same_source?: components["parameters"]["SameSource"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_outcomes true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same outcomes, mapped one to one.
+                 */
+                same_outcomes?: components["parameters"]["SameOutcomes"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_void_rules true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same rules for voiding or refunding.
+                 */
+                same_void_rules?: components["parameters"]["SameVoidRules"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_other_terms true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: No difference outside the nine aspects of the other flags, and none a model names in how the deadline is written where the two deadlines are one instant.
+                 */
+                same_other_terms?: components["parameters"]["SameOtherTerms"];
+                /**
+                 * @description true keeps the matched events first published after every member
+                 *     market already had its final word (resolved or voided); false keeps
+                 *     those published while a member was still open. A backtest that must
+                 *     not use a match nobody had while the markets traded passes false.
+                 */
+                matched_after_resolution?: components["parameters"]["MatchedAfterResolution"];
+                /**
                  * @description asc (the default) or desc, for the sort and its tie-breakers alike.
                  *     Rows with no value for the sort come last in both orders.
                  */
@@ -2577,6 +2883,83 @@ export interface operations {
                  *     event_id.
                  */
                 sort?: "event_id" | "published_at";
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_subject true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same thing is asked about.
+                 */
+                same_subject?: components["parameters"]["SameSubject"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_measure true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same quantity is read: a close on both, not a close against a daily high.
+                 */
+                same_measure?: components["parameters"]["SameMeasure"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_comparator true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same comparison, directly or as exact complements (above against at or below, the outcome maps crossed). Two comparators that read as two comparisons (above against at or above) are never false on that reading alone.
+                 */
+                same_comparator?: components["parameters"]["SameComparator"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_threshold true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same number after unit conversion. True when neither market has a threshold.
+                 */
+                same_threshold?: components["parameters"]["SameThreshold"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_day true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The two deadlines are written on one calendar day, each in its own time zone.
+                 */
+                same_day?: components["parameters"]["SameDay"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_time true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The two deadlines are one instant, at most one minute apart. Where both deadlines are known as instants, the instants alone decide it.
+                 */
+                same_time?: components["parameters"]["SameTime"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_source true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same settlement source. Two source names that differ in words are never false on that reading alone.
+                 */
+                same_source?: components["parameters"]["SameSource"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_outcomes true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same outcomes, mapped one to one.
+                 */
+                same_outcomes?: components["parameters"]["SameOutcomes"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_void_rules true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: The same rules for voiding or refunding.
+                 */
+                same_void_rules?: components["parameters"]["SameVoidRules"];
+                /**
+                 * @description Link flag filter. true keeps the matched events whose every link has
+                 *     same_other_terms true; false keeps those with at least one link where it
+                 *     is false. An event where it is null on a link and false on none is
+                 *     in neither, and so is an event with no link on record. The flag: No difference outside the nine aspects of the other flags, and none a model names in how the deadline is written where the two deadlines are one instant.
+                 */
+                same_other_terms?: components["parameters"]["SameOtherTerms"];
+                /**
+                 * @description true keeps the matched events first published after every member
+                 *     market already had its final word (resolved or voided); false keeps
+                 *     those published while a member was still open. A backtest that must
+                 *     not use a match nobody had while the markets traded passes false.
+                 */
+                matched_after_resolution?: components["parameters"]["MatchedAfterResolution"];
                 /**
                  * @description asc (the default) or desc, for the sort and its tie-breakers alike.
                  *     Rows with no value for the sort come last in both orders.

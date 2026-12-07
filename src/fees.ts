@@ -119,6 +119,17 @@ export function exactFee(formula: string, params: Record<string, bigint>, size: 
       if (rate === 0n || notional === 0n || notional === size) return new Rat(0n);
       return new Rat(rate * notional * notional * (size - notional), size * size * MICROS_PER_UNIT);
     }
+    case "cent_bucket_bps": {
+      // notional x whole basis points of the price's cent bucket i: peak x min(i, 100 - i) / 50,
+      // cut down (Myriad's order book). i is the price in cents, to the nearest cent, a half cent up.
+      const peak = params.peak_bps;
+      if (peak === undefined) throw new FeeError("cent_bucket_bps needs peak_bps");
+      if (peak < 0n) throw new FeeError("peak_bps must be >= 0");
+      const bucket = (200n * notional + size) / (2n * size);
+      const side = bucket < 100n - bucket ? bucket : 100n - bucket;
+      const bps = (peak * (side > 0n ? side : 0n)) / 50n;
+      return new Rat(notional * bps, 10_000n);
+    }
     case "zero":
       return new Rat(0n);
     default:

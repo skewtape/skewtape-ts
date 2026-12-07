@@ -75,11 +75,12 @@ test("events paginate across cursors; pages(), first() and get", async () => {
   ];
   const sk = client(api);
   const ids: string[] = [];
-  for await (const e of sk.events({ minConfidence: 0.9, resolutionEqual: true })) ids.push(e.event_id);
+  for await (const e of sk.events({ minConfidence: 0.9, resolutionEqual: true, matchedAfterResolution: false })) ids.push(e.event_id);
   assert.deepEqual(ids, [event.event_id, "st_evt_00002"]);
   const [first, next] = api.to("/v1/matched_events");
   assert.equal(params(first!).get("min_confidence"), "0.9");
   assert.equal(params(first!).get("resolution_equal"), "true");
+  assert.equal(params(first!).get("matched_after_resolution"), "false");
   assert.equal(params(first!).has("cursor"), false);
   assert.equal(params(next!).get("cursor"), "c2");
   const pages = [];

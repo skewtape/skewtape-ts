@@ -48,6 +48,7 @@ The quickstart above is run against a mock API by the package's tests, so it sta
 - A `429 rate_limited`, or a `429` with no error body as a proxy sends, is retried with the server's `Retry-After` (three times by default, `maxRetries`). A `429 lookup_rate_limited` (too many invalid keys from your address) throws `AuthenticationError` at once: fix the key. A `429 quota_exceeded` throws `QuotaExceededError` at once, with `resetsAt` and `upgradeUrl`. A request past `timeout` (30 seconds by default) throws a `SkewtapeError`. Any other error throws a `SkewtapeError` subclass (`AuthenticationError`, `ForbiddenPlanError` with `.plan`, `BlockedError` with `.blockReasonCode`, `NotFoundError`, `RateLimitError`, `QuotaExceededError`, `ServerError`), carrying the API's `code`, `message`, `docsUrl` and `requestId`.
 - `sk.download.bundles()` lists the History snapshots and monthly deltas your account may download, and `sk.download.bundle(bundleId, folder)` fetches one whole, resuming a partial download, checking each file's sha256 and the folder's `CHECKSUMS.sha256`; `sk.download.file(bundleId, path, dest)` fetches one file. They need a key on the Builder or Pro plan (a History purchase downloads from the dashboard), and the file host never sees the key. `sk.download(url, dest, { sha256 })` fetches a link you already hold; `sk.download.verify(folder)` checks a folder.
 - Withheld fields read `null` with `blocked` true and `block_reason_code` on the row: see [Data rights and geoblocking](https://docs.skewtape.com/rights).
+- The API adds values to its enums over time: a fill's `side` gained `unknown`, for a venue that publishes no side. A response is not checked against the types, so a value this version's types do not name arrives as it was sent and never fails a call. Give a `switch` on such a field a `default` branch.
 - The response types are the API's (`Market`, `MatchedEvent`, `Fill`, ...), exported from the package, generated from the public OpenAPI document into `src/generated/schema.d.ts` and never edited by hand. `AGENTS.md` tells a coding agent how to use the package. The version's major and minor follow the API's version.
 - `sk.quote(eventId, { outcome, side, size })` is the best venue, or split across venues, for a size of one outcome of a matched event once each venue's taker fee is counted ([Quotes](https://docs.skewtape.com/quote)). It places nothing. One metered call reads the quote context (`sk.quoteContext(eventId)` alone); the books are read from each venue, from your machine, with a fetch that never carries your key. Amounts are integers in millionths (`net_micros`, `net_avg_price_micros`, ...). A venue that cannot be reached is left out and named in `skipped`, and none reachable throws `VenueUnreachableError`; members that do not resolve alike throw `RuleMismatchError` unless `allowRuleMismatch`; a venue whose fee is unknown (no fee row, or one the data policy withholds) is never compared with one whose fee is known: when a venue whose fee is known can fill some of the size, it is left out of the plan, quoted alone in `venues` before fees, and `warnings` says so (otherwise they are compared before fees, and `warnings` says the fee is not counted). Kalshi's book is Kalshi's public orderbook, read with no key (a member of a venue with no reader, such as the retired `kalshi_dflow`, is left out); any venue's reader can be replaced in `bookReaders`.
 
@@ -58,6 +59,14 @@ const q = await sk.quote("st_evt_00412", { outcome: "yes", side: "buy", size: 10
 console.log(q.plan, q.filled_micro, q.net_avg_price_micros, q.legs.map((leg) => [leg.venue, leg.size_micro]));
 for (const skip of q.skipped) console.log("left out:", skip.venue, skip.reason, skip.detail);
 for (const warning of q.warnings) console.log("warning:", warning);
+```
+
+## Upgrade from 0.1.11 or earlier
+
+From a date the [changelog](https://docs.skewtape.com/changelog) gives, skewtape serves Polymarket US fills, whose `side` is `unknown`: the venue publishes no side. Every version of this package returns such a fill as it was sent. A fee formula it cannot compute is another matter: once the rows of `cent_bucket_bps` (Myriad's order book) are served, `sk.quote(...)` up to 0.1.11 throws `InvalidQuoteInputError` for a matched event with such a member, while `sk.fees()` returns the rows as they are. 0.1.12 adds `"unknown"` to the type of `Fill["side"]`, so a `switch` that checks every case at compile time needs the new case:
+
+```bash
+npm install skewtape@latest
 ```
 
 ## Backtest: fee-aware P&L on the record

@@ -108,6 +108,29 @@ export interface EventsOptions {
   resolutionEqual?: boolean;
   venue?: string;
   status?: "approved" | "needs_rereview" | "retired";
+  /**
+   * Link flag filters: true keeps the events whose every link has the flag
+   * true, false those with at least one link where it is false. An event
+   * where the flag is not known (null) on a link, and false on none, matches
+   * neither, and an event with no link on record matches neither.
+   */
+  sameSubject?: boolean;
+  sameMeasure?: boolean;
+  sameComparator?: boolean;
+  sameThreshold?: boolean;
+  sameDay?: boolean;
+  sameTime?: boolean;
+  sameSource?: boolean;
+  sameOutcomes?: boolean;
+  sameVoidRules?: boolean;
+  sameOtherTerms?: boolean;
+  /**
+   * false keeps the events published while a member market was still open,
+   * true those first published after every member already had its final
+   * word. A backtest that must not use a match nobody had while the markets
+   * traded passes false.
+   */
+  matchedAfterResolution?: boolean;
   /** event_id (the default) or published_at. */
   sort?: "event_id" | "published_at";
   /** asc (the default) or desc. */
@@ -357,6 +380,17 @@ export class Skewtape {
         resolution_equal: options.resolutionEqual,
         venue: options.venue,
         status: options.status,
+        same_subject: options.sameSubject,
+        same_measure: options.sameMeasure,
+        same_comparator: options.sameComparator,
+        same_threshold: options.sameThreshold,
+        same_day: options.sameDay,
+        same_time: options.sameTime,
+        same_source: options.sameSource,
+        same_outcomes: options.sameOutcomes,
+        same_void_rules: options.sameVoidRules,
+        same_other_terms: options.sameOtherTerms,
+        matched_after_resolution: options.matchedAfterResolution,
         sort: options.sort,
         order: options.order,
         limit: options.limit ?? 100,
