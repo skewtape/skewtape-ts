@@ -2,11 +2,13 @@
  * The facade: sk.markets, sk.events (and sk.events.get), sk.pairs, sk.fills,
  * sk.candles, sk.resolutions, sk.fees, sk.venues, sk.download and sk.quote
  * (quote.ts), over the openapi-fetch client typed by the generated schema.
- * Lists come back as a Paginated: iterate (for await) for every item across
- * pages, .pages() for the pages themselves, .first() for the first item. A 429
- * rate_limited is retried with the server's Retry-After; every other error, a
- * quota_exceeded 429 included, is a SkewtapeError with the envelope's fields,
- * thrown at once.
+ * Lists come back as a Paginated: iterate (for await) for the items across
+ * pages, .pages() for the pages themselves, .first() for the first item.
+ * limit is the most items a list returns (left out: every item) and pageSize
+ * how many one request asks for, so sk.markets({ limit: 2 }) is two markets
+ * and one request (./paginated.ts). A 429 rate_limited is retried with the
+ * server's Retry-After; every other error, a quota_exceeded 429 included, is
+ * a SkewtapeError with the envelope's fields, thrown at once.
  * sk.kalshi() is the optional live Kalshi client (./kalshi.ts), apart from
  * the API. sk.route builds an unsigned order with the developer's own code
  * (./route.ts) and sk.geoblock asks a venue's own geoblock check
@@ -27,12 +29,12 @@ import type { components, paths } from "./generated/schema.js";
 import { parseMicros } from "./exact.js";
 import type { FeeRowInput } from "./fees.js";
 import { Kalshi, type KalshiOptions } from "./kalshi.js";
-import { Paginated, type Page } from "./paginated.js";
+import { Paginated, type ListOptions, type Page } from "./paginated.js";
 import { quoteFromContext, type QuoteContext, type QuoteOptions } from "./quote.js";
 import type { QuoteResult } from "./quote-math.js";
 import { VERSION } from "./version.js";
 
-export { Paginated, type Page } from "./paginated.js";
+export { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Paginated, type ListOptions, type Page } from "./paginated.js";
 
 export const DEFAULT_BASE_URL = "https://api.skewtape.com";
 export const ENV_API_KEY = "SKEWTAPE_API_KEY";
@@ -74,7 +76,7 @@ export interface SkewtapeOptions {
   sleep?: (seconds: number) => Promise<void>;
 }
 
-export interface MarketsOptions {
+export interface MarketsOptions extends ListOptions {
   venue?: string;
   marketId?: string[];
   updatedSince?: Date | string;
@@ -100,10 +102,9 @@ export interface MarketsOptions {
    * results. Pass resolved or status, not both (a ConfigurationError).
    */
   resolved?: boolean;
-  limit?: number;
 }
 
-export interface EventsOptions {
+export interface EventsOptions extends ListOptions {
   minConfidence?: number;
   resolutionEqual?: boolean;
   venue?: string;
@@ -135,10 +136,9 @@ export interface EventsOptions {
   sort?: "event_id" | "published_at";
   /** asc (the default) or desc. */
   order?: "asc" | "desc";
-  limit?: number;
 }
 
-export interface FillsOptions {
+export interface FillsOptions extends ListOptions {
   since: Date | string;
   /** Now by default. */
   until?: Date | string;
@@ -147,20 +147,18 @@ export interface FillsOptions {
   eventId?: string;
   /** maker by default. */
   leg?: "maker" | "taker" | "all";
-  limit?: number;
 }
 
-export interface CandlesOptions {
+export interface CandlesOptions extends ListOptions {
   res: "1m" | "1h" | "1d";
   since: Date | string;
   until?: Date | string;
   venue?: string;
   marketId?: string;
   eventId?: string;
-  limit?: number;
 }
 
-export interface ResolutionsOptions {
+export interface ResolutionsOptions extends ListOptions {
   venue?: string;
   /** Up to 100 market ids. */
   marketId?: string[];
@@ -173,12 +171,10 @@ export interface ResolutionsOptions {
   sort?: "venue" | "resolved_at";
   /** asc (the default) or desc. */
   order?: "asc" | "desc";
-  limit?: number;
 }
 
-export interface FeesOptions {
+export interface FeesOptions extends ListOptions {
   venue?: string;
-  limit?: number;
 }
 
 /**
@@ -325,7 +321,7 @@ export class Skewtape {
   readonly markets = Object.assign(
     (options: MarketsOptions = {}): Paginated<Market> => {
       const status = marketStatus(options);
-      return new Paginated(async (cursor) => {
+      return new Paginated(async (cursor, size) => {
         const query: Query<"/v1/markets"> = {
           venue: options.venue,
           market_id: options.marketId,
@@ -338,12 +334,12 @@ export class Skewtape {
           q: options.q,
           sort: options.sort,
           order: options.order,
-          limit: options.limit ?? 100,
+          limit: size,
           cursor,
         };
         const data = await this.call(() => this.api.GET("/v1/markets", { params: { query } }));
         return { items: data.data, nextCursor: data.next_cursor ?? null };
-      });
+      }, undefined, options);
     },
     {
       get: (venue: string, marketId: string): Promise<Market> =>
@@ -353,16 +349,16 @@ export class Skewtape {
 
   /** sk.events({minConfidence, resolutionEqual}) lists matched events; sk.events.get(eventId) reads one. */
   readonly events = Object.assign(
-    (options: EventsOptions = {}): Paginated<MatchedEvent> => new Paginated(this.eventsPage(options)),
+    (options: EventsOptions = {}): Paginated<MatchedEvent> => new Paginated(this.eventsPage(options), undefined, options),
     {
       get: (eventId: string): Promise<MatchedEvent> =>
         this.call(() => this.api.GET("/v1/matched_events/{event_id}", { params: { path: { event_id: eventId } } })),
     },
   );
 
-  /** sk.pairs(...) is sk.events(...) kept to the pairs: a pair is a matched event with exactly two active members. sk.pairs.get refuses, as a 404 would, any other. */
+  /** sk.pairs(...) is sk.events(...) kept to the pairs: a pair is a matched event with exactly two active members. sk.pairs.get refuses, as a 404 would, any other. limit counts the events returned; the filter runs here, so each request asks for a whole page of events (pageSize, 100 by default) whatever the limit. */
   readonly pairs = Object.assign(
-    (options: EventsOptions = {}): Paginated<MatchedEvent> => new Paginated(this.eventsPage(options), (e) => activeMembers(e) === 2),
+    (options: EventsOptions = {}): Paginated<MatchedEvent> => new Paginated(this.eventsPage(options), (e) => activeMembers(e) === 2, options),
     {
       get: async (eventId: string): Promise<MatchedEvent> => {
         const event = await this.events.get(eventId);
@@ -373,8 +369,8 @@ export class Skewtape {
     },
   );
 
-  private eventsPage(options: EventsOptions): (cursor?: string) => Promise<Page<MatchedEvent>> {
-    return async (cursor) => {
+  private eventsPage(options: EventsOptions): (cursor: string | undefined, size: number) => Promise<Page<MatchedEvent>> {
+    return async (cursor, size) => {
       const query: Query<"/v1/matched_events"> = {
         min_confidence: options.minConfidence,
         resolution_equal: options.resolutionEqual,
@@ -393,7 +389,7 @@ export class Skewtape {
         matched_after_resolution: options.matchedAfterResolution,
         sort: options.sort,
         order: options.order,
-        limit: options.limit ?? 100,
+        limit: size,
         cursor,
       };
       const data = await this.call(() => this.api.GET("/v1/matched_events", { params: { query } }));
@@ -404,7 +400,7 @@ export class Skewtape {
   /** sk.fills({eventId, since}) lists fills from since to until (now by default), maker legs by default. */
   fills(options: FillsOptions): Paginated<Fill> {
     const to = iso(options.until) ?? new Date().toISOString();
-    return new Paginated(async (cursor) => {
+    return new Paginated(async (cursor, size) => {
       const query: Query<"/v1/fills"> = {
         venue: options.venue,
         market_id: options.marketId,
@@ -412,18 +408,18 @@ export class Skewtape {
         from: iso(options.since) as string,
         to,
         leg: options.leg ?? "maker",
-        limit: options.limit ?? 100,
+        limit: size,
         cursor,
       };
       const data = await this.call(() => this.api.GET("/v1/fills", { params: { query } }));
       return { items: data.data, nextCursor: data.next_cursor ?? null };
-    });
+    }, undefined, options);
   }
 
   /** sk.candles({res, since}) lists candles of one size from since to until. */
   candles(options: CandlesOptions): Paginated<Candle> {
     const to = iso(options.until) ?? new Date().toISOString();
-    return new Paginated(async (cursor) => {
+    return new Paginated(async (cursor, size) => {
       const query: Query<"/v1/candles"> = {
         venue: options.venue,
         market_id: options.marketId,
@@ -431,17 +427,17 @@ export class Skewtape {
         from: iso(options.since) as string,
         to,
         res: options.res,
-        limit: options.limit ?? 100,
+        limit: size,
         cursor,
       };
       const data = await this.call(() => this.api.GET("/v1/candles", { params: { query } }));
       return { items: data.data, nextCursor: data.next_cursor ?? null };
-    });
+    }, undefined, options);
   }
 
   /** sk.resolutions({venue, marketId, createdSince, resolvedAfter, resolvedBefore}) lists resolution events, of up to 100 markets when marketId is given. */
   resolutions(options: ResolutionsOptions = {}): Paginated<Resolution> {
-    return new Paginated(async (cursor) => {
+    return new Paginated(async (cursor, size) => {
       const query: Query<"/v1/resolutions"> = {
         venue: options.venue,
         market_id: options.marketId,
@@ -450,21 +446,21 @@ export class Skewtape {
         resolved_before: iso(options.resolvedBefore),
         sort: options.sort,
         order: options.order,
-        limit: options.limit ?? 100,
+        limit: size,
         cursor,
       };
       const data = await this.call(() => this.api.GET("/v1/resolutions", { params: { query } }));
       return { items: data.data, nextCursor: data.next_cursor ?? null };
-    });
+    }, undefined, options);
   }
 
   /** sk.fees({venue}) lists the fee schedule rows. */
   fees(options: FeesOptions = {}): Paginated<Fee> {
-    return new Paginated(async (cursor) => {
-      const query: Query<"/v1/fees"> = { venue: options.venue, limit: options.limit ?? 100, cursor };
+    return new Paginated(async (cursor, size) => {
+      const query: Query<"/v1/fees"> = { venue: options.venue, limit: size, cursor };
       const data = await this.call(() => this.api.GET("/v1/fees", { params: { query } }));
       return { items: data.data, nextCursor: data.next_cursor ?? null };
-    });
+    }, undefined, options);
   }
 
   /** sk.venues() lists the venues with their rights and flags. */
@@ -541,7 +537,7 @@ export class Skewtape {
       const rows: Array<Record<string, unknown>> = [];
       for (const [venue, ids] of byVenue) {
         for (let start = 0; start < ids.length; start += 100) {
-          rows.push(...((await this.resolutions({ venue, marketId: ids.slice(start, start + 100), limit: 1000 }).toArray()) as unknown as Array<Record<string, unknown>>));
+          rows.push(...((await this.resolutions({ venue, marketId: ids.slice(start, start + 100), pageSize: 1000 }).toArray()) as unknown as Array<Record<string, unknown>>));
         }
       }
       resolutions = rows;

@@ -76,7 +76,7 @@ async function everyCall(k: Kalshi): Promise<void> {
 test("kalshi markets: paging through the cursor, the row, one market, the pages", async () => {
   const api = new KalshiMock();
   const k = client(api);
-  const markets = await k.markets({ status: "open", limit: 3 }).toArray();
+  const markets = await k.markets({ status: "open", pageSize: 3 }).toArray();
   const want = [...golden<Markets>("kalshi/markets_page1").markets, ...golden<Markets>("kalshi/markets_page2").markets].map((m) => m.ticker);
   assert.deepEqual(markets.map((m) => m.ticker), want);
   const [first, second] = api.requests;
@@ -121,7 +121,7 @@ test("kalshi markets: the filters and the multivariate switch", async () => {
 test("kalshi trades: the window, the pages and the row", async () => {
   const api = new KalshiMock();
   const k = client(api);
-  const trades = await k.trades({ ticker: "KXSAMPLE-26NOV05-A", since: "2026-11-03T10:37:24Z", until: 1793702300, blockTrades: false, limit: 5 }).toArray();
+  const trades = await k.trades({ ticker: "KXSAMPLE-26NOV05-A", since: "2026-11-03T10:37:24Z", until: 1793702300, blockTrades: false, pageSize: 5 }).toArray();
   const want = [...golden<Trades>("kalshi/trades_page1").trades, ...golden<Trades>("kalshi/trades_page2").trades].map((t) => t.trade_id);
   assert.deepEqual(trades.map((t) => t.trade_id), want);
   assert.deepEqual(Object.fromEntries(params(api.requests[0]!)), { limit: "5", ticker: "KXSAMPLE-26NOV05-A", min_ts: "1793702244", max_ts: "1793702300", is_block_trade: "false" });

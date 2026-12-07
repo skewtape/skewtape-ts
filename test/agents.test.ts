@@ -65,5 +65,6 @@ test("AGENTS.md runs against the mock", async () => {
   }
   const paths = api.requests.map((r) => new URL(r.url).pathname);
   for (const path of ["/v1/matched_events", "/v1/matched_events/st_evt_00412", "/v1/markets", "/v1/fills", "/v1/candles", "/v1/fees"]) assert.ok(paths.includes(path), path);
+  assert.deepEqual(api.to("/v1/markets").map((r) => new URL(r.url).searchParams.get("limit")), ["5"], "the markets example is one call, for five");
   assert.ok(printed.includes("quadratic:1 168000000"), "the fee example prints the row and its fee");
 });

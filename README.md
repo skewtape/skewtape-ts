@@ -22,10 +22,10 @@ for await (const event of sk.events({ minConfidence: 0.9, resolutionEqual: true 
 
 const event = await sk.events.get("st_evt_00412");
 
-// Markets of one venue. Iterating a list reads every page, one call each
-// against your plan's monthly calls, so this reads the first page only.
-const first = await sk.markets({ venue: "kalshi" }).pages().next();
-for (const market of first.done ? [] : first.value.items) {
+// Five markets of one venue, in one call. limit is the most items a list
+// returns; without it a list is every item, read a page a call, each
+// against your plan's monthly calls.
+for await (const market of sk.markets({ venue: "kalshi", limit: 5 })) {
   console.log(market.market_id, market.status, market.fee_category);
 }
 
@@ -44,7 +44,7 @@ const pairs = await sk.pairs({ minConfidence: 0.9 }).toArray();
 
 The quickstart above is run against a mock API by the package's tests, so it stays current.
 
-- Every list (`markets`, `events`, `pairs`, `fills`, `candles`, `resolutions`, `fees`) returns a `Paginated`: `for await` for every item across pages, `.pages()` for the pages, `.first()` for the first item, `.toArray()` for all of them. Nothing is fetched until you iterate. `markets({ ... })` filters on the server: `status` (any of open, closed, resolved and voided), `category` (exact labels, at most 20), `venueEventId` (with `venue`), `closeAfter` and `closeBefore` (close_at at or after the one, before the other), `q` (a keyword search on the question), and `sort` (`venue` by default, `close_at`, `updated_at`, `first_seen_at`) with `order` (`asc` by default, or `desc`). `resolved: true` is `status: ["resolved"]` and `resolved: false` the three others, so it is one request per page; pass `resolved` or `status`, not both. `resolutions({ ... })` takes `resolvedAfter`, `resolvedBefore`, `sort` (`venue` or `resolved_at`) and `order`; `events` and `pairs` take `sort` (`event_id` or `published_at`) and `order`.
+- Every list (`markets`, `events`, `pairs`, `fills`, `candles`, `resolutions`, `fees`) returns a `Paginated`: `for await` for the items across pages, `.pages()` for the pages, `.first()` for the first item (one call), `.toArray()` for all of them. Nothing is fetched until you iterate. `limit` is the most items the list returns: `sk.markets({ limit: 2 })` is two markets in one call, and any limit up to 1,000 is one call. Without it the list is every item, a page a call, each against your plan's monthly calls. `pageSize` (1 to 1,000, 100 by default) is how many items one call asks for: it changes the number of calls, never the items. `sk.pairs({ limit })` caps the matched events it returns, and reads whole pages to find them, since its two-member filter runs in the client. `markets({ ... })` filters on the server: `status` (any of open, closed, resolved and voided), `category` (exact labels, at most 20), `venueEventId` (with `venue`), `closeAfter` and `closeBefore` (close_at at or after the one, before the other), `q` (a keyword search on the question), and `sort` (`venue` by default, `close_at`, `updated_at`, `first_seen_at`) with `order` (`asc` by default, or `desc`). `resolved: true` is `status: ["resolved"]` and `resolved: false` the three others, so it is one request per page; pass `resolved` or `status`, not both. `resolutions({ ... })` takes `resolvedAfter`, `resolvedBefore`, `sort` (`venue` or `resolved_at`) and `order`; `events` and `pairs` take `sort` (`event_id` or `published_at`) and `order`.
 - A `429 rate_limited`, or a `429` with no error body as a proxy sends, is retried with the server's `Retry-After` (three times by default, `maxRetries`). A `429 lookup_rate_limited` (too many invalid keys from your address) throws `AuthenticationError` at once: fix the key. A `429 quota_exceeded` throws `QuotaExceededError` at once, with `resetsAt` and `upgradeUrl`. A request past `timeout` (30 seconds by default) throws a `SkewtapeError`. Any other error throws a `SkewtapeError` subclass (`AuthenticationError`, `ForbiddenPlanError` with `.plan`, `BlockedError` with `.blockReasonCode`, `NotFoundError`, `RateLimitError`, `QuotaExceededError`, `ServerError`), carrying the API's `code`, `message`, `docsUrl` and `requestId`.
 - `sk.download.bundles()` lists the History snapshots and monthly deltas your account may download, and `sk.download.bundle(bundleId, folder)` fetches one whole, resuming a partial download, checking each file's sha256 and the folder's `CHECKSUMS.sha256`; `sk.download.file(bundleId, path, dest)` fetches one file. They need a key on the Builder or Pro plan (a History purchase downloads from the dashboard), and the file host never sees the key. `sk.download(url, dest, { sha256 })` fetches a link you already hold; `sk.download.verify(folder)` checks a folder.
 - Withheld fields read `null` with `blocked` true and `block_reason_code` on the row: see [Data rights and geoblocking](https://docs.skewtape.com/rights).
@@ -59,6 +59,14 @@ const q = await sk.quote("st_evt_00412", { outcome: "yes", side: "buy", size: 10
 console.log(q.plan, q.filled_micro, q.net_avg_price_micros, q.legs.map((leg) => [leg.venue, leg.size_micro]));
 for (const skip of q.skipped) console.log("left out:", skip.venue, skip.reason, skip.detail);
 for (const warning of q.warnings) console.log("warning:", warning);
+```
+
+## Upgrade from 0.1.12 or earlier
+
+0.1.13 changes what `limit` means on every list (`sk.markets`, `sk.events`, `sk.pairs`, `sk.fills`, `sk.candles`, `sk.resolutions`, `sk.fees`, and `kalshi.markets` and `kalshi.trades`): it is now the most items the list returns. Until 0.1.12 it was the size of one page and a list always ran to its end, so `sk.markets({ limit: 2 }).toArray()` read every market, two a call. If you passed `limit` to set the page size, pass `pageSize` now: `sk.fills({ ..., limit: 1000 })` returns 1,000 fills and stops, and `sk.fills({ ..., pageSize: 1000 })` returns every fill in pages of 1,000.
+
+```bash
+npm install skewtape@latest
 ```
 
 ## Upgrade from 0.1.11 or earlier
@@ -134,7 +142,7 @@ for await (const trade of kalshi.trades({ ticker: "KXKBORFI-26NOV030430SAMKTW-Y"
 const sticks = await kalshi.candlesticks("KXKBORFI-26NOV030430SAMKTW-Y", { period: "1h", since });
 ```
 
-- `kalshi.markets({ status, seriesTicker, eventTicker, tickers })`, `kalshi.market(ticker)`, `kalshi.trades({ ticker, since, until })`, `kalshi.orderbook(ticker, { depth })` and `kalshi.candlesticks(ticker, { period, since, until })` (`1m`, `1h` or `1d`; a Kalshi `1d` stick is a New York day). `kalshi.tickers(event)` and `kalshi.marketsFor(event)` read a matched event's `kalshi` members, whose `market_id` is the Kalshi ticker.
+- `kalshi.markets({ status, seriesTicker, eventTicker, tickers })`, `kalshi.market(ticker)`, `kalshi.trades({ ticker, since, until })`, `kalshi.orderbook(ticker, { depth })` and `kalshi.candlesticks(ticker, { period, since, until })` (`1m`, `1h` or `1d`; a Kalshi `1d` stick is a New York day). The two lists take `limit` (the most items) and `pageSize` as the lists above do. `kalshi.tickers(event)` and `kalshi.marketsFor(event)` read a matched event's `kalshi` members, whose `market_id` is the Kalshi ticker.
 - Prices and counts are Kalshi's own strings; every row keeps the whole JSON object in `raw`.
 - Kalshi serves older trades and settled markets from its `/historical` routes, past a cutoff that moves, and this client does not call them: for that history use `sk.fills` and `sk.markets`.
 - Your key goes in the options, from wherever you keep it; the client reads no environment variable. With one, every request is signed as Kalshi's docs describe (Ed25519 or RSA, through `node:crypto`) and counts against your account's rate-limit tier. Without one the calls are public requests. Kalshi's terms and rate limits apply to them, not your skewtape plan.

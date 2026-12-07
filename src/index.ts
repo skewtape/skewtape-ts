@@ -17,7 +17,9 @@
 
 export {
   DEFAULT_BASE_URL,
+  DEFAULT_PAGE_SIZE,
   ENV_API_KEY,
+  MAX_PAGE_SIZE,
   Paginated,
   Skewtape,
   activeMembers,
@@ -32,6 +34,7 @@ export {
   type FeesOptions,
   type Fill,
   type FillsOptions,
+  type ListOptions,
   type Market,
   type MarketsOptions,
   type MatchedEvent,

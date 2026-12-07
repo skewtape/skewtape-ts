@@ -39,11 +39,10 @@ for await (const event of sk.events({ minConfidence: 0.9, resolutionEqual: true 
 const event = await sk.events.get("st_evt_00412");
 ```
 
-2. **Markets** of one venue, with their outcomes, status and `fee_category`. Iterating a list reads every page, one call each against the plan's monthly calls, so read the pages you need: this reads the first.
+2. **Markets** of one venue, with their outcomes, status and `fee_category`. `limit` is the most items a list returns, and up to 1,000 is one call. Without it a list is every item, a page a call, each against the plan's monthly calls, so pass a limit unless you need them all: this reads five markets in one call.
 
 ```ts
-const first = await sk.markets({ venue: "kalshi" }).pages().next();
-for (const market of first.done ? [] : first.value.items) {
+for await (const market of sk.markets({ venue: "kalshi", limit: 5 })) {
   console.log(market.market_id, market.status, market.fee_category);
 }
 ```
@@ -74,7 +73,7 @@ const row = selectFeeRow(rows, "kalshi", "quadratic:1", since);
 if (row) console.log(row.category, takerFeeRaw(row, 10_000_000_000n, 4_000_000_000n, 8));
 ```
 
-Every list pages itself: iterate for every item, `.pages()` for the pages, `.first()` for the first item, `.toArray()` for all of them. Nothing is fetched until you iterate.
+Every list pages itself: iterate for the items, `.pages()` for the pages, `.first()` for the first item (one call), `.toArray()` for all of them. Nothing is fetched until you iterate. `limit` caps the items a list returns; `pageSize` (1 to 1,000, 100 by default) sets how many one call asks for, and changes the number of calls, never the items. Until 0.1.12 `limit` was the page size and a list always ran to its end.
 
 ## More
 

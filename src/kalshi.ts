@@ -30,7 +30,7 @@
 import { constants, createPrivateKey, sign as signWith, type KeyObject } from "node:crypto";
 
 import { ConfigurationError, SkewtapeError, retryAfterSeconds, type ErrorFields } from "./errors.js";
-import { Paginated, type Page } from "./paginated.js";
+import { Paginated, type ListOptions, type Page } from "./paginated.js";
 import { VERSION } from "./version.js";
 
 /** The production Trade API host Kalshi's docs prefer (api.elections.kalshi.com stays supported; pass baseUrl for it or for the demo host). */
@@ -352,7 +352,7 @@ export interface KalshiOptions {
   now?: () => number;
 }
 
-export interface KalshiMarketsOptions {
+export interface KalshiMarketsOptions extends ListOptions {
   /** open, closed, settled or unopened. */
   status?: string;
   seriesTicker?: string;
@@ -361,17 +361,15 @@ export interface KalshiMarketsOptions {
   tickers?: string[];
   /** false (the default) leaves the multivariate collections out, as the Skewtape data does; true lists only them; null lists both. */
   multivariate?: boolean | null;
-  limit?: number;
 }
 
-export interface KalshiTradesOptions {
+export interface KalshiTradesOptions extends ListOptions {
   ticker?: string;
   /** A Date, an ISO string or Unix seconds. */
   since?: Date | number | string;
   until?: Date | number | string;
   /** true keeps block trades only, false leaves them out; left out, all. */
   blockTrades?: boolean;
-  limit?: number;
 }
 
 export interface KalshiCandlesticksOptions {
@@ -478,10 +476,10 @@ export class Kalshi {
   /** GET /markets: by status, series, event or tickers, the multivariate collections left out unless asked for. Settled markets past Kalshi's historical cutoff are not listed here; sk.markets has them. */
   markets(options: KalshiMarketsOptions = {}): Paginated<KalshiMarket> {
     const mve = options.multivariate === null ? undefined : options.multivariate ? "only" : "exclude";
-    return new Paginated(async (cursor): Promise<Page<KalshiMarket>> => {
+    return new Paginated(async (cursor, size): Promise<Page<KalshiMarket>> => {
       const body = record(
         await this.get("/markets", {
-          limit: options.limit ?? 100,
+          limit: size,
           cursor,
           status: options.status,
           series_ticker: options.seriesTicker,
@@ -492,7 +490,7 @@ export class Kalshi {
       );
       const rows = Array.isArray(body.markets) ? body.markets : [];
       return { items: rows.map((m) => marketFromRaw(record(m))), nextCursor: str(body.cursor) || null };
-    });
+    }, undefined, options);
   }
 
   /** GET /markets/{ticker}: one market. */
@@ -504,10 +502,10 @@ export class Kalshi {
 
   /** GET /markets/trades: public trades of one market or of all, from since to until, in Kalshi's order (newest first). Trades older than Kalshi's historical cutoff are not here; sk.fills has them. */
   trades(options: KalshiTradesOptions = {}): Paginated<KalshiTrade> {
-    return new Paginated(async (cursor): Promise<Page<KalshiTrade>> => {
+    return new Paginated(async (cursor, size): Promise<Page<KalshiTrade>> => {
       const body = record(
         await this.get("/markets/trades", {
-          limit: options.limit ?? 100,
+          limit: size,
           cursor,
           ticker: options.ticker,
           min_ts: options.since === undefined ? undefined : unix(options.since),
@@ -517,7 +515,7 @@ export class Kalshi {
       );
       const rows = Array.isArray(body.trades) ? body.trades : [];
       return { items: rows.map((t) => tradeFromRaw(record(t))), nextCursor: str(body.cursor) || null };
-    });
+    }, undefined, options);
   }
 
   /** GET /markets/{ticker}/orderbook: the resting bids of one market, every level or the best depth levels of each side (1 to 100). */

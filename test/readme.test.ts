@@ -168,10 +168,10 @@ test("the README backtest is the block below, and it runs against the mock", asy
 test("the README quickstart is the block below, and it runs against the mock", async () => {
   assert.deepEqual(testBlock(), readmeBlock(), "the README's quickstart and this test hold the same lines");
   const api = new MockAPI();
-  // Markets on two pages: the quickstart reads the first only (launch-gaps
-  // review, #6), one call against a Free plan's monthly calls.
-  const markets = golden<{ data: unknown[] }>("markets").data;
-  api.pages["/v1/markets"] = [{ data: markets, next_cursor: "page2" }, { _cursor: "page2", data: markets, next_cursor: null }];
+  // Forty markets on the API: the quickstart asks for five, in one call
+  // against a Free plan's monthly calls.
+  const markets = golden<{ data: Array<Record<string, unknown>> }>("markets").data;
+  api.paged["/v1/markets"] = Array.from({ length: 40 }, (_, i) => ({ ...markets[i % markets.length]!, market_id: `KXMANY-${String(i).padStart(4, "0")}` }));
   const sk = new Skewtape({ apiKey: "st_test_key", fetch: api.fetch });
   const printed: unknown[][] = [];
   const log = console.log;
@@ -190,10 +190,10 @@ test("the README quickstart is the block below, and it runs against the mock", a
 
     const event = await sk.events.get("st_evt_00412");
 
-    // Markets of one venue. Iterating a list reads every page, one call each
-    // against your plan's monthly calls, so this reads the first page only.
-    const first = await sk.markets({ venue: "kalshi" }).pages().next();
-    for (const market of first.done ? [] : first.value.items) {
+    // Five markets of one venue, in one call. limit is the most items a list
+    // returns; without it a list is every item, read a page a call, each
+    // against your plan's monthly calls.
+    for await (const market of sk.markets({ venue: "kalshi", limit: 5 })) {
       console.log(market.market_id, market.status, market.fee_category);
     }
 
@@ -218,7 +218,8 @@ test("the README quickstart is the block below, and it runs against the mock", a
   for (const path of ["/v1/venues", "/v1/matched_events", "/v1/matched_events/st_evt_00412", "/v1/markets", "/v1/fills"]) {
     assert.ok(paths.includes(path), `the quickstart calls ${path}`);
   }
-  assert.equal(api.to("/v1/markets").length, 1, "one page of markets, not every page");
+  assert.deepEqual(api.to("/v1/markets").map((r) => params(r).get("limit")), ["5"], "one call for the five markets, not every page");
+  assert.ok(printed.some((args) => args[0] === "KXMANY-0004") && !printed.some((args) => args[0] === "KXMANY-0005"), "five markets printed");
   const fills = api.to("/v1/fills")[0]!;
   assert.ok(params(fills).get("from")!.startsWith("2026-11-02T00:00:00"), "the fills window is the docs' dated one");
   assert.ok(params(fills).get("to")!.startsWith("2026-11-03T00:00:00"));

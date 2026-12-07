@@ -59,6 +59,8 @@ export class MockAPI {
   files: Record<string, Uint8Array> = {};
   /** Rows by path, served filtered as the API filters them: venue, market_id (any of them), and ts in [from, to). */
   rows: Record<string, Array<Record<string, unknown>>> = {};
+  /** Rows by path, served as the API pages them: limit rows from the cursor (100 without one), next_cursor the place of the next row, null on the last page; a limit outside 1 to 1,000 is refused (400). */
+  paged: Record<string, Array<Record<string, unknown>>> = {};
   /** GET /v1/bundles' list; a link asked for a file of one (POST /v1/downloads/{bundle}/url) points at files[/{bundle}/{path}]. */
   bundles: Array<Record<string, unknown>> = [];
   /** The links asked for: bundle and path. */
@@ -83,6 +85,16 @@ export class MockAPI {
       const filePath = ((await request.clone().json()) as { path: string }).path;
       this.links.push([bundle, filePath]);
       return json(200, { url: `https://files.example/${bundle}/${filePath}`, expires_at: "2026-11-15T13:00:00Z" });
+    }
+    const paged = this.paged[path];
+    if (paged) {
+      const size = Number(url.searchParams.get("limit") ?? 100);
+      if (!(Number.isInteger(size) && size >= 1 && size <= 1000)) {
+        return json(400, { error: { code: "invalid_request", message: "limit must be between 1 and 1000.", docs_url: "https://docs.skewtape.com/errors#invalid_request", request_id: "req_400" } });
+      }
+      const start = Number(url.searchParams.get("cursor") ?? 0);
+      const end = start + size;
+      return json(200, { data: paged.slice(start, end), next_cursor: end < paged.length ? String(end) : null });
     }
     const rows = this.rows[path];
     if (rows) {
