@@ -226,6 +226,77 @@ test("a quota_exceeded 429 is thrown at once, with resets_at and upgrade_url", a
   assert.deepEqual(sleeps, [1, 1, 1]);
 });
 
+test("a GET's 503 is sent again after Retry-After, then thrown as ServerError", async () => {
+  // The API answers 503 when it could not reach its database (a restart):
+  // the key was neither accepted nor refused, so the read is sent again.
+  const api = new MockAPI();
+  const sleeps: number[] = [];
+  const sk = client(api, sleeps);
+  api.unavailableNext = 2;
+  const venues = await sk.venues();
+  assert.equal(venues.length, golden<{ data: unknown[] }>("venues").data.length);
+  assert.deepEqual(sleeps, [5, 5]);
+  assert.equal(api.to("/v1/venues").length, 3);
+  api.unavailableNext = 10;
+  sleeps.length = 0;
+  await assert.rejects(sk.venues(), (err: unknown) => {
+    assert.ok(err instanceof ServerError);
+    assert.equal(err.status, 503);
+    assert.equal(err.code, "internal");
+    assert.equal(err.retryAfter, 5);
+    assert.equal(err.requestId, "req_503");
+    return true;
+  });
+  assert.deepEqual(sleeps, [5, 5, 5], "maxRetries, 3 by default");
+  assert.equal(api.to("/v1/venues").length, 7);
+});
+
+test("a 503 without Retry-After or an envelope waits one second", async () => {
+  // A proxy's 503: no Retry-After, no envelope.
+  const api = new MockAPI();
+  const sleeps: number[] = [];
+  const sk = client(api, sleeps);
+  api.unavailableNext = 1;
+  api.unavailableRetryAfter = undefined;
+  api.unavailableEnvelope = false;
+  await sk.venues();
+  assert.deepEqual(sleeps, [1]);
+  api.unavailableNext = 1;
+  api.unavailableRetryAfter = "0.5";
+  await sk.venues();
+  assert.deepEqual(sleeps, [1, 0.5]);
+});
+
+test("429s and 503s share maxRetries", async () => {
+  const api = new MockAPI();
+  const sleeps: number[] = [];
+  const sk = client(api, sleeps);
+  api.rateLimitNext = 2;
+  api.unavailableNext = 2;
+  await assert.rejects(sk.venues(), (err: unknown) => err instanceof ServerError && err.status === 503);
+  assert.deepEqual(sleeps, [2, 2, 5], "three retries in all, then the 503 is thrown");
+  const none = new Skewtape({ apiKey: "st_test_key", fetch: api.fetch, maxRetries: 0, sleep: async (s) => void sleeps.push(s) });
+  api.unavailableNext = 1;
+  await assert.rejects(none.venues(), (err: unknown) => err instanceof ServerError);
+  assert.deepEqual(sleeps, [2, 2, 5], "maxRetries 0 sends nothing again");
+});
+
+test("the download link's POST is not sent again on a 503", async () => {
+  // Each link given is logged against the account, so a POST that got a 503
+  // is thrown at once rather than sent again.
+  const api = new MockAPI();
+  const sleeps: number[] = [];
+  const sk = client(api, sleeps);
+  api.unavailableNext = 1;
+  await assert.rejects(sk.download.url("skewtape-delta-2026-11", "changes/markets.parquet"), (err: unknown) => err instanceof ServerError && err.status === 503);
+  assert.deepEqual(sleeps, []);
+  assert.deepEqual(
+    api.requests.map((r) => r.method),
+    ["POST"],
+  );
+  assert.deepEqual(api.links, []);
+});
+
 test("a lookup_rate_limited 429 is an AuthenticationError thrown at once", async () => {
   const api = new MockAPI();
   const sleeps: number[] = [];

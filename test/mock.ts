@@ -53,6 +53,10 @@ export class MockAPI {
   readonly requests: Request[] = [];
   rateLimitNext = 0;
   retryAfter = "2";
+  /** The next calls answered 503 as the API does when it cannot reach its database: code internal, Retry-After 5 (undefined: no header; unavailableEnvelope false: a proxy's body, no envelope). */
+  unavailableNext = 0;
+  unavailableRetryAfter: string | undefined = "5";
+  unavailableEnvelope = true;
   /** Pages by path: each page's _cursor is the cursor that selects it (undefined for the first). */
   pages: Record<string, Array<Record<string, unknown> & { _cursor?: string }>> = {};
   errors: Record<string, [number, unknown]> = {};
@@ -76,6 +80,23 @@ export class MockAPI {
     if (this.rateLimitNext > 0) {
       this.rateLimitNext -= 1;
       return json(429, { error: { code: "rate_limited", message: "Slow down.", docs_url: "https://docs.skewtape.com/errors#rate_limited", request_id: "req_429" } }, { "Retry-After": this.retryAfter });
+    }
+    if (this.unavailableNext > 0) {
+      this.unavailableNext -= 1;
+      const headers: Record<string, string> = this.unavailableRetryAfter === undefined ? {} : { "Retry-After": this.unavailableRetryAfter };
+      if (!this.unavailableEnvelope) return new Response("Service Unavailable", { status: 503, headers });
+      return json(
+        503,
+        {
+          error: {
+            code: "internal",
+            message: "The API key could not be checked just now, so it was neither accepted nor refused. Send the request again after the Retry-After seconds.",
+            docs_url: "https://docs.skewtape.com/errors#internal",
+            request_id: "req_503",
+          },
+        },
+        headers,
+      );
     }
     const err = this.errors[path];
     if (err) return json(err[0], err[1], { "X-Request-Id": "req_err" });

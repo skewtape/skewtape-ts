@@ -6,7 +6,8 @@
  * pages, .pages() for the pages themselves, .first() for the first item.
  * limit is the most items a list returns (left out: every item) and pageSize
  * how many one request asks for, so sk.markets({ limit: 2 }) is two markets
- * and one request (./paginated.ts). A 429 rate_limited is retried with the
+ * and one request (./paginated.ts). A 429 rate_limited, and a GET's 503 (the
+ * API could not reach its database for a moment), are sent again after the
  * server's Retry-After; every other error, a quota_exceeded 429 included, is
  * a SkewtapeError with the envelope's fields, thrown at once.
  * sk.kalshi() is the optional live Kalshi client (./kalshi.ts), apart from
@@ -66,7 +67,7 @@ export interface SkewtapeOptions {
   /** The API key; SKEWTAPE_API_KEY when left out. */
   apiKey?: string;
   baseUrl?: string;
-  /** How many times a 429 rate_limited is retried, after the server's Retry-After. Three by default. */
+  /** How many times a request is sent again, in all, after a 429 rate_limited or a GET's 503, waiting the server's Retry-After. Three by default. */
   maxRetries?: number;
   /** How long one request may take, in seconds; 30 by default. A request past it throws a SkewtapeError. */
   timeout?: number;
@@ -283,12 +284,18 @@ export class Skewtape {
 
   /**
    * Run one request: a 429 whose envelope says rate_limited (or carries no
-   * envelope, as a proxy's would) retried up to maxRetries times after the
-   * server's Retry-After (one second without it); a 2xx returned as parsed;
-   * anything else, a quota_exceeded 429 included, thrown at once from the
-   * error envelope. A request past the timeout is a SkewtapeError.
+   * envelope, as a proxy's would), and a 503 to a GET, sent again up to
+   * maxRetries times in all after the server's Retry-After (one second
+   * without it); a 2xx returned as parsed; anything else, a quota_exceeded
+   * 429 included, thrown at once from the error envelope. A request past the
+   * timeout is a SkewtapeError.
+   *
+   * method is the request's: the API answers 503 when it could not reach its
+   * database for a moment, the key neither accepted nor refused, so a GET is
+   * safe to send again. The one POST, a download link, is logged against the
+   * account each time it is given, so its 503 is thrown at once.
    */
-  private async call<T>(run: () => Promise<Result<T>>): Promise<T> {
+  private async call<T>(method: "GET" | "POST", run: () => Promise<Result<T>>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       let result: Result<T>;
       try {
@@ -305,7 +312,9 @@ export class Skewtape {
         return data;
       }
       const code = envelopeCode(error);
-      if (response.status === 429 && (code === "rate_limited" || code === undefined) && attempt < this.maxRetries) {
+      const rateLimited = response.status === 429 && (code === "rate_limited" || code === undefined);
+      const unavailable = response.status === 503 && method === "GET";
+      if ((rateLimited || unavailable) && attempt < this.maxRetries) {
         await this.sleep(retryAfterSeconds(response.headers) ?? 1);
         continue;
       }
@@ -337,13 +346,13 @@ export class Skewtape {
           limit: size,
           cursor,
         };
-        const data = await this.call(() => this.api.GET("/v1/markets", { params: { query } }));
+        const data = await this.call("GET", () => this.api.GET("/v1/markets", { params: { query } }));
         return { items: data.data, nextCursor: data.next_cursor ?? null };
       }, undefined, options);
     },
     {
       get: (venue: string, marketId: string): Promise<Market> =>
-        this.call(() => this.api.GET("/v1/markets/{venue}/{market_id}", { params: { path: { venue, market_id: marketId } } })),
+        this.call("GET", () => this.api.GET("/v1/markets/{venue}/{market_id}", { params: { path: { venue, market_id: marketId } } })),
     },
   );
 
@@ -352,7 +361,7 @@ export class Skewtape {
     (options: EventsOptions = {}): Paginated<MatchedEvent> => new Paginated(this.eventsPage(options), undefined, options),
     {
       get: (eventId: string): Promise<MatchedEvent> =>
-        this.call(() => this.api.GET("/v1/matched_events/{event_id}", { params: { path: { event_id: eventId } } })),
+        this.call("GET", () => this.api.GET("/v1/matched_events/{event_id}", { params: { path: { event_id: eventId } } })),
     },
   );
 
@@ -392,7 +401,7 @@ export class Skewtape {
         limit: size,
         cursor,
       };
-      const data = await this.call(() => this.api.GET("/v1/matched_events", { params: { query } }));
+      const data = await this.call("GET", () => this.api.GET("/v1/matched_events", { params: { query } }));
       return { items: data.data, nextCursor: data.next_cursor ?? null };
     };
   }
@@ -411,7 +420,7 @@ export class Skewtape {
         limit: size,
         cursor,
       };
-      const data = await this.call(() => this.api.GET("/v1/fills", { params: { query } }));
+      const data = await this.call("GET", () => this.api.GET("/v1/fills", { params: { query } }));
       return { items: data.data, nextCursor: data.next_cursor ?? null };
     }, undefined, options);
   }
@@ -430,7 +439,7 @@ export class Skewtape {
         limit: size,
         cursor,
       };
-      const data = await this.call(() => this.api.GET("/v1/candles", { params: { query } }));
+      const data = await this.call("GET", () => this.api.GET("/v1/candles", { params: { query } }));
       return { items: data.data, nextCursor: data.next_cursor ?? null };
     }, undefined, options);
   }
@@ -449,7 +458,7 @@ export class Skewtape {
         limit: size,
         cursor,
       };
-      const data = await this.call(() => this.api.GET("/v1/resolutions", { params: { query } }));
+      const data = await this.call("GET", () => this.api.GET("/v1/resolutions", { params: { query } }));
       return { items: data.data, nextCursor: data.next_cursor ?? null };
     }, undefined, options);
   }
@@ -458,20 +467,20 @@ export class Skewtape {
   fees(options: FeesOptions = {}): Paginated<Fee> {
     return new Paginated(async (cursor, size) => {
       const query: Query<"/v1/fees"> = { venue: options.venue, limit: size, cursor };
-      const data = await this.call(() => this.api.GET("/v1/fees", { params: { query } }));
+      const data = await this.call("GET", () => this.api.GET("/v1/fees", { params: { query } }));
       return { items: data.data, nextCursor: data.next_cursor ?? null };
     }, undefined, options);
   }
 
   /** sk.venues() lists the venues with their rights and flags. */
   async venues(): Promise<Venue[]> {
-    const data = await this.call(() => this.api.GET("/v1/venues"));
+    const data = await this.call("GET", () => this.api.GET("/v1/venues"));
     return data.data;
   }
 
   /** sk.quoteContext(eventId) reads a matched event's quote context: its active members' tokens, outcome maps and fee rows (one metered data call). */
   quoteContext(eventId: string): Promise<QuoteContext> {
-    return this.call(() => this.api.GET("/v1/quote-context/{event_id}", { params: { path: { event_id: eventId } } }));
+    return this.call("GET", () => this.api.GET("/v1/quote-context/{event_id}", { params: { path: { event_id: eventId } } }));
   }
 
   /**
@@ -635,9 +644,9 @@ export class Skewtape {
     (url: string, dest: string, options: DownloadOptions = {}): Promise<string> => downloadFile(url, dest, options),
     {
       verify: (folder: string): Promise<string[]> => verifyChecksums(folder),
-      bundles: async (): Promise<Bundle[]> => (await this.call(() => this.api.GET("/v1/bundles"))).bundles,
+      bundles: async (): Promise<Bundle[]> => (await this.call("GET", () => this.api.GET("/v1/bundles"))).bundles,
       url: (bundle: string, path: string): Promise<DownloadURL> =>
-        this.call(() => this.api.POST("/v1/downloads/{bundle}/url", { params: { path: { bundle } }, body: { path } })),
+        this.call("POST", () => this.api.POST("/v1/downloads/{bundle}/url", { params: { path: { bundle } }, body: { path } })),
       file: async (bundle: string, path: string, dest: string, options: DownloadOptions = {}): Promise<string> => {
         const sha256 = options.sha256 ?? (await this.bundleFile(bundle, path)).sha256;
         if (await holds(dest, sha256)) return dest;

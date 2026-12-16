@@ -236,7 +236,12 @@ export interface paths {
          *     topic of the subscription), 4008 connection limit, 4009 slow consumer (resume from the
          *     seq in the close reason), 4029 too many failed key lookups, 4400 bad
          *     message, 1001 server restarting, 1011 server error (connect again
-         *     with resume_from).
+         *     with resume_from). The public demo key of www.skewtape.com/demo has
+         *     two more: 4010 idle (the connection sent nothing for
+         *     5 minutes; a ping counts) and 4429 rate limited (the demo's requests
+         *     are spent for the minute; connect again after the seconds the reason
+         *     names). Its connections together are capped like an account's, with
+         *     4008.
          */
         get: operations["connectFeed"];
         put?: never;
@@ -801,10 +806,15 @@ export interface components {
          *     MCP docs tools, when the server holds no docs index; the REST API
          *     never returns it. lookup_rate_limited (429) is the per-address limit
          *     on invalid API keys, apart from rate_limited so that a client does
-         *     not retry a bad key: fix the key first.
+         *     not retry a bad key: fix the key first. internal is also the code of
+         *     a 503: the database could not be reached for now, so send the request
+         *     again after the Retry-After seconds. demo_scope_denied (403)
+         *     answers only the public demo key of www.skewtape.com/demo on a
+         *     route, matched event or method it may not read: it reads the page's
+         *     featured matched events and their spreads, nothing else.
          * @enum {string}
          */
-        ErrorCode: "unauthorized" | "forbidden_plan" | "blocked" | "not_found" | "invalid_request" | "rate_limited" | "lookup_rate_limited" | "quota_exceeded" | "internal" | "docs_unavailable";
+        ErrorCode: "unauthorized" | "forbidden_plan" | "blocked" | "not_found" | "invalid_request" | "rate_limited" | "lookup_rate_limited" | "quota_exceeded" | "internal" | "docs_unavailable" | "demo_scope_denied";
         ErrorEnvelope: {
             error: components["schemas"]["ErrorBody"];
         };
@@ -1589,11 +1599,13 @@ export interface components {
             venue: string;
         };
         /**
-         * @description Plan id: free, history, builder or pro. The dashboard shows each
-         *     plan's name and what it includes.
+         * @description Plan id: free, history, builder, pro or team, the plans sold online,
+         *     or business or enterprise, the contract plans: skewtape assigns them
+         *     under a signed contract, and they are never sold online. The
+         *     dashboard shows each plan's name and what it includes.
          * @enum {string}
          */
-        PlanId: "free" | "history" | "builder" | "pro";
+        PlanId: "free" | "history" | "builder" | "pro" | "team" | "business" | "enterprise";
         PlannedVenue: {
             /**
              * @description The country it is based in, or the chain it runs on.
@@ -1921,6 +1933,8 @@ export interface components {
          * @description forbidden_plan: the plan does not allow this request, and error.plan
          *     names the unlocking plan. blocked: the data policy withholds this
          *     venue's data, and error.block_reason_code says why.
+         *     demo_scope_denied: the public demo key of www.skewtape.com/demo may
+         *     not read this.
          */
         Forbidden: {
             headers: {
@@ -1933,7 +1947,11 @@ export interface components {
                 "application/json": components["schemas"]["ErrorEnvelope"];
             };
         };
-        /** @description Plan does not allow this request; error.plan names the unlocking plan */
+        /**
+         * @description Plan does not allow this request; error.plan names the unlocking
+         *     plan. demo_scope_denied: the public demo key of
+         *     www.skewtape.com/demo may not read this.
+         */
         ForbiddenPlan: {
             headers: {
                 "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
@@ -2006,10 +2024,31 @@ export interface components {
         };
         /**
          * @description No valid credentials. On the data API: the X-API-Key header is
-         *     missing or malformed, or names an unknown or revoked key.
+         *     missing or malformed, or names an unknown or revoked key. A key or
+         *     session that could not be checked, the database being out of reach,
+         *     answers 503 (Unavailable), never 401.
          */
         Unauthorized: {
             headers: {
+                "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
+                "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                "X-Request-Id": components["headers"]["X-Request-Id"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
+         * @description The database could not be reached for now: the API key or the
+         *     session was not checked, so it was neither accepted nor refused, or
+         *     the request could not be answered. error.code is internal. Send the
+         *     request again after the Retry-After seconds; a database restart
+         *     lasts well under a minute.
+         */
+        Unavailable: {
+            headers: {
+                "Retry-After": components["headers"]["Retry-After"];
                 "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
                 "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
                 "X-Request-Id": components["headers"]["X-Request-Id"];
@@ -2198,6 +2237,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     listCandles: {
@@ -2284,6 +2324,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     postDownloadURL: {
@@ -2320,6 +2361,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     connectFeed: {
@@ -2416,6 +2458,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     listFills: {
@@ -2504,6 +2547,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     listMarkets: {
@@ -2612,6 +2656,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     getMarket: {
@@ -2663,6 +2708,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     listMatchedEvents: {
@@ -2818,6 +2864,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     getMatchedEvent: {
@@ -2868,6 +2915,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     listPairs: {
@@ -3020,6 +3068,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     getPair: {
@@ -3070,6 +3119,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     getQuoteContext: {
@@ -3120,6 +3170,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     listResolutions: {
@@ -3203,6 +3254,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
     listVenues: {
@@ -3250,6 +3302,7 @@ export interface operations {
                 };
             };
             500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
         };
     };
 }

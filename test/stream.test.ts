@@ -196,6 +196,43 @@ test("errors that end the stream and errors that do not", async () => {
   assert.deepEqual(sleeps, [1]);
 });
 
+test("a key the feed could not check backs off", async () => {
+  // The feed sends an internal error and closes 1011 before its hello when
+  // it could not reach its database to check the key: no verdict on the key,
+  // so the stream reconnects, after the failure backoff, growing while it
+  // lasts. A bare 1011 (the error lost, a proxy) backs off the same.
+  const unchecked: Step = async (ws, f) => {
+    await f.recv(ws);
+    ws.send(JSON.stringify({ op: "error", code: "internal", message: "the feed could not check the API key; reconnect in a few seconds" }));
+    ws.close(1011, "internal");
+  };
+  const bare: Step = async (ws, f) => {
+    await f.recv(ws);
+    ws.close(1011, "internal");
+  };
+  const feed = await startFeed([
+    unchecked,
+    unchecked,
+    bare,
+    async (ws, f) => {
+      await f.recv(ws);
+      hello(ws);
+      await f.recv(ws);
+      ws.close(4001, "revoked");
+    },
+  ]);
+  const sleeps: number[] = [];
+  const got: FeedMessage[] = [];
+  const err = await drain(streamOn(feed, sleeps), got);
+  assert.ok(err instanceof AuthenticationError, String(err));
+  assert.deepEqual(sleeps, [1, 2, 4]);
+  assert.equal(feed.connections, 4);
+  assert.ok(
+    got.every((m) => m.op === "error" && (m as { code?: string }).code === "internal"),
+    "the error is told, nothing else",
+  );
+});
+
 test("failed connections back off up to maxReconnects", async () => {
   const sleeps: number[] = [];
   const stream = new Stream("ws://127.0.0.1:9/v1/feed", "k", { topics: ["trades"], WebSocket, maxReconnects: 3 }, async (s) => void sleeps.push(s), () => 0);

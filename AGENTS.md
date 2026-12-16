@@ -87,7 +87,7 @@ Every list pages itself: iterate for the items, `.pages()` for the pages, `.firs
 
 ## Errors and limits
 
-A `429 rate_limited` is retried after the server's `Retry-After`; a `429 lookup_rate_limited` (too many invalid keys from the address) is not, and throws `AuthenticationError`: fix the key. Every other error throws a `SkewtapeError` subclass with the API's `code`, `message`, `docsUrl` and `requestId`: `ForbiddenPlanError` names the plan a route needs, `QuotaExceededError` says when the monthly quota resets. Quote the `requestId` to support.
+A `429 rate_limited`, and a `503` to a read (the database out of reach for a moment, the key neither accepted nor refused), are retried after the server's `Retry-After`; a `429 lookup_rate_limited` (too many invalid keys from the address) is not, and throws `AuthenticationError`: fix the key. Every other error throws a `SkewtapeError` subclass with the API's `code`, `message`, `docsUrl` and `requestId`: `ForbiddenPlanError` names the plan a route needs, `QuotaExceededError` says when the monthly quota resets. Quote the `requestId` to support.
 
 ## Generated code
 

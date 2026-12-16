@@ -75,7 +75,12 @@ export class NotFoundError extends SkewtapeError {}
 export class RateLimitError extends SkewtapeError {}
 /** 429 quota_exceeded: the plan's monthly quota; .resetsAt says when. */
 export class QuotaExceededError extends SkewtapeError {}
-/** 5xx: the API failed; retry later, quoting .requestId to support. */
+/**
+ * 5xx: the API failed; retry later, quoting .requestId to support. A 503
+ * (code internal, the database out of reach for a moment) comes here only
+ * after a GET's retries, or at once for the download link's POST;
+ * .retryAfter is the server's Retry-After.
+ */
 export class ServerError extends SkewtapeError {}
 /** A downloaded file's sha256 is not the one expected. */
 export class ChecksumError extends SkewtapeError {
