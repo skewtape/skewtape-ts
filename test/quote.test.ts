@@ -88,10 +88,59 @@ test("the errors carry the note and the venues", () => {
 });
 
 /** The venues' hosts, mocked: Polymarket's CLOB serves the books given by token id; every request is recorded. */
-// The context golden's Kalshi member. The book served under it is the Kalshi
-// client's fixture (sdk/testdata-kalshi/orderbook.json), whose numbers are
-// invented: it is not that market's book.
-const KALSHI_TICKER = "KXKBORFI-26NOV030430SAMKTW-Y";
+// The context golden (sdk/testdata/quote_context.json) holds a Limitless and a
+// Polymarket member, and this client reads the books of Polymarket and Kalshi.
+// Most tests here quote a Kalshi member beside Polymarket's: the golden with
+// its first member made a Kalshi market under the Kalshi client fixtures'
+// made-up ticker, and its Polymarket member's fee category withheld, as a
+// request the data policy masks it for sees it. The book served under the
+// ticker is the Kalshi client's fixture (sdk/testdata-kalshi/orderbook.json),
+// whose numbers are invented.
+const KALSHI_TICKER = "KXSAMPLE-26NOV05-A";
+const KALSHI_FEE = {
+  venue: "kalshi",
+  category: "quadratic:1",
+  effective_from: "2026-07-07T00:00:00Z",
+  effective_to: null,
+  formula: "quadratic",
+  taker_params: { rate_micros: 70000, round_step_micros: 1 },
+  maker_rebate_params: {},
+  min_fee_micros: null,
+  rounding: "up",
+  source_url: "https://kalshi.com/docs/kalshi-fee-schedule.pdf",
+  schema_version: "1.0.0",
+};
+
+/** The context golden with a Kalshi member first and Polymarket's fee masked. */
+function kalshiContext<T = Record<string, unknown>>(): T {
+  const ctx = golden<{ members: Array<Record<string, unknown>> }>("quote_context");
+  ctx.members[0] = {
+    venue: "kalshi",
+    market_id: KALSHI_TICKER,
+    side_yes_label: "Yes",
+    side_no_label: "Yes",
+    outcome_map: { yes: "yes", no: "no" },
+    tokens: [
+      { label: "Yes", token_id: "yes" },
+      { label: "Yes", token_id: "no" },
+    ],
+    fee_category: "quadratic:1",
+    fee_status: "ok",
+    fee: KALSHI_FEE,
+    fee_per: "level",
+    blocked: false,
+    block_reason_code: null,
+  };
+  Object.assign(ctx.members[1]!, {
+    outcome_map: { "1": "yes", "2": "no" },
+    fee_category: null,
+    fee_status: "masked",
+    fee: null,
+    blocked: true,
+    block_reason_code: "licence_undecided",
+  });
+  return ctx as T;
+}
 const KALSHI_BOOK_PATH = `/trade-api/v2/markets/${KALSHI_TICKER}/orderbook`;
 const EMPTY_KALSHI_BOOK = { orderbook_fp: { yes_dollars: [], no_dollars: [] } };
 
@@ -154,7 +203,7 @@ function pmBook(asks: Array<[string, string]>, bids: Array<[string, string]> = [
   };
 }
 
-function setup(context: unknown = golden("quote_context")): { api: MockAPI; venues: Venues; sk: Skewtape } {
+function setup(context: unknown = kalshiContext()): { api: MockAPI; venues: Venues; sk: Skewtape } {
   const api = new MockAPI();
   api.pages[CONTEXT_PATH] = [context as Record<string, unknown>];
   return { api, venues: new Venues(), sk: new Skewtape({ apiKey: "st_test_key", fetch: api.fetch }) };
@@ -205,7 +254,7 @@ test("sk.quote reads the context and both venues' books", async () => {
 
 test("a sell reads the bids of the no token", async () => {
   const { venues, sk } = setup();
-  const ctx = golden<{ members: Array<{ tokens: Array<{ token_id: string }> }> }>("quote_context");
+  const ctx = kalshiContext<{ members: Array<{ tokens: Array<{ token_id: string }> }> }>();
   const pmNo = ctx.members[1]?.tokens[1]?.token_id as string;
   venues.books[pmNo] = pmBook(
     [["0.60", "10"]],
@@ -324,7 +373,7 @@ test("a Kalshi book that cannot be read is unreachable, after one try", async ()
 
 // kalshi_dflow was retired on 20 Nov 2026: a stored member of it is left out with the reason every venue without a reader gets.
 test("a retired venue has no book reader", async () => {
-  const ctx = golden<{ members: Array<Record<string, unknown>> }>("quote_context");
+  const ctx = kalshiContext<{ members: Array<Record<string, unknown>> }>();
   (ctx.members[0] as Record<string, unknown>).venue = "kalshi_dflow";
   const { venues, sk } = setup(ctx);
   venues.books[PM_YES] = pmBook([["0.52", "100"]]);
@@ -366,7 +415,7 @@ test("a masked fee is never compared with a known one", async () => {
 
 test("with both fees known, the split", async () => {
   // The context with Polymarket's fee row given (a sports row, 5%).
-  const ctx = golden<{ members: Array<Record<string, unknown>> }>("quote_context");
+  const ctx = kalshiContext<{ members: Array<Record<string, unknown>> }>();
   const fee = { ...(ctx.members[0]?.fee as Record<string, unknown>) };
   Object.assign(fee, { venue: "polymarket", category: "sports", rounding: "down", taker_params: { rate_micros: 50_000, round_step_micros: 10 } });
   Object.assign(ctx.members[1] as Record<string, unknown>, { fee_status: "ok", fee, fee_category: "sports" });
@@ -466,7 +515,7 @@ test("a redirect from the CLOB is named, not followed; a timeout is named by its
 });
 
 test("a rule mismatch throws before any book is read, unless allowed", async () => {
-  const ctx = golden<{ resolution_equal: boolean; rule_note: string }>("quote_context");
+  const ctx = kalshiContext<{ resolution_equal: boolean; rule_note: string }>();
   ctx.resolution_equal = false;
   const { venues, sk } = setup(ctx);
   venues.books[PM_YES] = pmBook([["0.52", "100"]]);
@@ -480,7 +529,7 @@ test("a rule mismatch throws before any book is read, unless allowed", async () 
 });
 
 test("a blocked member is left out unread", async () => {
-  const ctx = golden<{ members: Array<Record<string, unknown>> }>("quote_context");
+  const ctx = kalshiContext<{ members: Array<Record<string, unknown>> }>();
   Object.assign(ctx.members[1] as Record<string, unknown>, { fee_status: "blocked", tokens: [], outcome_map: {}, side_yes_label: null, side_no_label: null });
   const { venues, sk } = setup(ctx);
   // Kalshi down too: no venue left, and the blocked one's book never read.
@@ -495,7 +544,7 @@ test("a blocked member is left out unread", async () => {
 });
 
 test("a blocked member is never read, even when the context kept its tokens", async () => {
-  const ctx = golden<{ members: Array<Record<string, unknown>> }>("quote_context");
+  const ctx = kalshiContext<{ members: Array<Record<string, unknown>> }>();
   (ctx.members[1] as Record<string, unknown>).fee_status = "blocked";
   const { venues, sk } = setup(ctx);
   venues.books[PM_YES] = pmBook([["0.52", "100"]]);
@@ -552,9 +601,10 @@ function heldQuoteBlock(): string[] {
 
 test("the README's quote block is the one below, and it runs against the mocks", async () => {
   assert.deepEqual(heldQuoteBlock(), readmeQuoteBlock());
-  const { venues, sk } = setup();
+  // The docs' context as served: Limitless has no book reader in this client,
+  // so it is left out, and Polymarket, its fee known, takes the whole size.
+  const { venues, sk } = setup(golden("quote_context"));
   venues.books[PM_YES] = pmBook([["0.52", "200"]]);
-  venues.kalshiBook(golden("kalshi/orderbook"));
   const printed: unknown[][] = [];
   const log = console.log;
   const globalFetch = globalThis.fetch;
@@ -564,9 +614,9 @@ test("the README's quote block is the one below, and it runs against the mocks",
   globalThis.fetch = venues.fetch;
   try {
     // QUOTE-START
-    // The best venue, or split, for 100 contracts of "yes" once each taker fee is
+    // The best venue, or split, for 100 contracts of "Yes" once each taker fee is
     // counted: one metered call, then each venue's book. It places nothing.
-    const q = await sk.quote("st_evt_00412", { outcome: "yes", side: "buy", size: 100 });
+    const q = await sk.quote("st_evt_00412", { outcome: "Yes", side: "buy", size: 100 });
     console.log(q.plan, q.filled_micro, q.net_avg_price_micros, q.legs.map((leg) => [leg.venue, leg.size_micro]));
     for (const skip of q.skipped) console.log("left out:", skip.venue, skip.reason, skip.detail);
     for (const warning of q.warnings) console.log("warning:", warning);
@@ -575,13 +625,10 @@ test("the README's quote block is the one below, and it runs against the mocks",
     console.log = log;
     globalThis.fetch = globalFetch;
   }
-  // Kalshi's 28.50 (20 at 0.39 and 8.50 at 0.41 from the fixture's no bids):
-  // 11.285 with a fee of 0.476991 on its levels, 0.412702 a contract.
-  // Polymarket's fee is masked, so its 0.52 is left out of the plan.
+  // Polymarket's 0.52 with its sports fee, 0.05 x 0.52 x 0.48 = 0.01248 a contract.
   assert.deepEqual(printed, [
-    ["venue", 28_500_000, 412_702, [["kalshi", 28_500_000]]],
-    ["warning:", "fee_unknown: polymarket (masked): its fee is unknown, so it is left out of the plan; venues shows it alone, before fees"],
-    ["warning:", "partial: the plan fills 28500000 of 100000000 micro-contracts on this side, without the venues whose fee is unknown"],
+    ["venue", 100_000_000, 532_480, [["polymarket", 100_000_000]]],
+    ["left out:", "limitless", "venue_unreachable", "sk.quote has no book reader for limitless; pass one in bookReaders"],
   ]);
 });
 

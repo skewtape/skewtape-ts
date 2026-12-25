@@ -1,6 +1,7 @@
 /**
  * The facade: sk.markets, sk.events (and sk.events.get), sk.pairs, sk.fills,
- * sk.candles, sk.resolutions, sk.fees, sk.venues, sk.download and sk.quote
+ * sk.candles, sk.resolutions, sk.resolutionLedger (and sk.resolutionLedger.get),
+ * sk.fees, sk.venues, sk.download and sk.quote
  * (quote.ts), over the openapi-fetch client typed by the generated schema.
  * Lists come back as a Paginated: iterate (for await) for the items across
  * pages, .pages() for the pages themselves, .first() for the first item.
@@ -47,6 +48,9 @@ export type MatchedEventMember = Schemas["MatchedEventMember"];
 export type Fill = Schemas["Fill"];
 export type Candle = Schemas["Candle"];
 export type Resolution = Schemas["Resolution"];
+export type ResolutionLedgerEntry = Schemas["ResolutionLedgerEntry"];
+export type ResolutionLedgerMember = Schemas["ResolutionLedgerMember"];
+export type ResolutionLedgerAgreement = Schemas["ResolutionLedgerAgreement"];
 export type Fee = Schemas["Fee"];
 export type Venue = Schemas["Venue"];
 export type Bundle = Schemas["Bundle"];
@@ -106,6 +110,12 @@ export interface MarketsOptions extends ListOptions {
 }
 
 export interface EventsOptions extends ListOptions {
+  /**
+   * Words separated by spaces, at most 10: an event is listed when each word
+   * is part of its question or of the name of a venue one of its active
+   * members is on, case and accents aside. Up to 200 characters.
+   */
+  q?: string;
   minConfidence?: number;
   resolutionEqual?: boolean;
   venue?: string;
@@ -157,6 +167,21 @@ export interface CandlesOptions extends ListOptions {
   venue?: string;
   marketId?: string;
   eventId?: string;
+}
+
+export interface ResolutionLedgerOptions extends ListOptions {
+  /** Only events with a served member on this venue. */
+  venue?: string;
+  /** agreed, disagreed, not_comparable, partial, pending or voided. */
+  agreement?: ResolutionLedgerAgreement;
+  /** true: only events in which a member's resolution was disputed at least once; false: only events in which none was. */
+  disputed?: boolean;
+  /** true: only events in which a member's outcome was reversed at least once; false: only events in which none was. */
+  reversed?: boolean;
+  /** Only events whose resolved_at is at or after this time. */
+  resolvedAfter?: Date | string;
+  /** Only events whose resolved_at is before this time. */
+  resolvedBefore?: Date | string;
 }
 
 export interface ResolutionsOptions extends ListOptions {
@@ -381,6 +406,7 @@ export class Skewtape {
   private eventsPage(options: EventsOptions): (cursor: string | undefined, size: number) => Promise<Page<MatchedEvent>> {
     return async (cursor, size) => {
       const query: Query<"/v1/matched_events"> = {
+        q: options.q,
         min_confidence: options.minConfidence,
         resolution_equal: options.resolutionEqual,
         venue: options.venue,
@@ -462,6 +488,29 @@ export class Skewtape {
       return { items: data.data, nextCursor: data.next_cursor ?? null };
     }, undefined, options);
   }
+
+  /** sk.resolutionLedger({venue, agreement, disputed, reversed, resolvedAfter, resolvedBefore}) lists how each matched event resolved across its venues, latest resolved first; sk.resolutionLedger.get(eventId) reads one with every resolution step of each member market. */
+  readonly resolutionLedger = Object.assign(
+    (options: ResolutionLedgerOptions = {}): Paginated<ResolutionLedgerEntry> =>
+      new Paginated(async (cursor, size) => {
+        const query: Query<"/v1/resolution_ledger"> = {
+          venue: options.venue,
+          agreement: options.agreement,
+          disputed: options.disputed,
+          reversed: options.reversed,
+          resolved_after: iso(options.resolvedAfter),
+          resolved_before: iso(options.resolvedBefore),
+          limit: size,
+          cursor,
+        };
+        const data = await this.call("GET", () => this.api.GET("/v1/resolution_ledger", { params: { query } }));
+        return { items: data.data, nextCursor: data.next_cursor ?? null };
+      }, undefined, options),
+    {
+      get: (eventId: string): Promise<ResolutionLedgerEntry> =>
+        this.call("GET", () => this.api.GET("/v1/resolution_ledger/{event_id}", { params: { path: { event_id: eventId } } })),
+    },
+  );
 
   /** sk.fees({venue}) lists the fee schedule rows. */
   fees(options: FeesOptions = {}): Paginated<Fee> {
@@ -608,9 +657,8 @@ export class Skewtape {
    * sk.kalshi() is the optional live Kalshi client, under the user's own
    * Kalshi membership ({accessKey, privateKey} sign its calls; without them
    * they are public requests). It calls Kalshi's host from this machine and
-   * shares nothing with this client, not the API key: Skewtape's Kalshi data
-   * ships from sk.markets, sk.fills, sk.candles and sk.resolutions, under the
-   * Kalshi data licence; this is a reading of the live venue beside it.
+   * shares nothing with this client, not the API key. It is a reading of the
+   * live venue; Kalshi data is not available from skewtape at the moment.
    */
   kalshi(options: KalshiOptions = {}): Kalshi {
     return new Kalshi(options);

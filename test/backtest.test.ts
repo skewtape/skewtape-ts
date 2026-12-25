@@ -90,7 +90,10 @@ test("options and trades are checked", () => {
 
 // ---- sk.backtest against the mock API ------------------------------------------
 
-const KX = "KXKBORFI-26NOV030430SAMKTW-Y";
+// The backtest's Kalshi paths, on a made-up market: the docs' sample market
+// (sdk/testdata/markets.json, a Limitless one) and its resolution, made Kalshi
+// under the Kalshi client fixtures' made-up ticker.
+const KX = "KXSAMPLE-26NOV05-A";
 const KALSHI_ROW = {
   category: "quadratic:1",
   effective_from: "2026-07-07T00:00:00Z",
@@ -105,15 +108,24 @@ const KALSHI_ROW = {
   venue: "kalshi",
 };
 
+function kalshiMarket(): Record<string, unknown> {
+  const base = golden<{ data: Array<Record<string, unknown>> }>("markets").data[0]!;
+  return { ...base, venue: "kalshi", market_id: KX, fee_category: "quadratic:1", source_kind: "venue_api", outcomes: [{ label: "Yes", token_id: "yes" }, { label: "Yes", token_id: "no" }] };
+}
+
+function kalshiResolution(): Record<string, unknown> {
+  const base = golden<{ data: Array<Record<string, unknown>> }>("resolutions").data[0]!;
+  return { ...base, venue: "kalshi", market_id: KX, outcome: "yes", source_kind: "venue_api" };
+}
+
 function kalshiFill(ts: string, sizeRaw: number, notionalRaw: number, id: string): Record<string, unknown> {
   const base = golden<{ data: Array<Record<string, unknown>> }>("fills").data[0]!;
   return { ...base, venue: "kalshi", market_id: KX, token_id: "yes", ts, size_raw: sizeRaw, notional_raw: notionalRaw, decimals: 8, price: notionalRaw / sizeRaw, tx_hash: id, log_index: 0, block_number: null, fee_raw: null, contract_version: "v1" };
 }
 
 function serve(api: MockAPI): void {
-  const market = golden<{ data: Array<Record<string, unknown>> }>("markets").data[0]!;
-  assert.equal(market.market_id, KX);
-  const resolution = golden<{ data: Array<Record<string, unknown>> }>("resolutions").data[0]!;
+  const market = kalshiMarket();
+  const resolution = kalshiResolution();
   api.pages["/v1/fees"] = [{ data: [KALSHI_ROW], next_cursor: null }];
   api.pages["/v1/markets"] = [{ data: [market], next_cursor: null }];
   api.pages["/v1/resolutions"] = [{ data: [resolution, { ...resolution, market_id: "KXOTHER-1" }], next_cursor: null }];
@@ -197,7 +209,7 @@ test("sk.backtest refuses bad options and names a trade it cannot price", async 
 function windowed(api: MockAPI): void {
   serve(api);
   for (const path of ["/v1/resolutions", "/v1/fills", "/v1/candles"]) delete api.pages[path];
-  api.rows["/v1/resolutions"] = [golden<{ data: Array<Record<string, unknown>> }>("resolutions").data[0]!];
+  api.rows["/v1/resolutions"] = [kalshiResolution()];
 }
 
 test("sk.backtest reads a fill at the trade's own time", async () => {
@@ -208,7 +220,7 @@ test("sk.backtest reads a fill at the trade's own time", async () => {
   const trades: Trade[] = [{ venue: "kalshi", market_id: KX, token_id: "yes", side: "buy", ts: "2026-11-02T10:00:00Z", size: "10" }];
   const asOf = "2026-11-02T20:00:00Z"; // before the market resolved: the position is marked
   const got = await client(api).backtest(trades, { asOf });
-  const market = golden<{ data: Array<Record<string, unknown>> }>("markets").data[0]!;
+  const market = kalshiMarket();
   const want = runBacktest(trades, { asOf, fees: [KALSHI_ROW], markets: [market], resolutions: api.rows["/v1/resolutions"]!, fills });
   assert.equal(got.trades[0]!.price, "0.48", "the fill at 10:00 itself");
   assert.deepEqual(backtestToJSON(got), backtestToJSON(want));

@@ -4,10 +4,9 @@
  *
  * It calls Kalshi's Trade API (/trade-api/v2) from the user's machine, read
  * only: markets, one market, trades, the orderbook and candlesticks. It
- * writes nothing to disk and its calls never go to a Skewtape host. It is
- * not how Skewtape delivers Kalshi data: markets, fills, candles and
- * resolutions ship from the API and the bundles under the Kalshi data
- * licence; this client is a reading of the live venue beside them.
+ * writes nothing to disk and its calls never go to a skewtape host. It is a
+ * reading of the live venue; Kalshi data is not available from skewtape at
+ * the moment.
  *
  * A key is optional and comes from the options only (accessKey and
  * privateKey, the user's own, from wherever the user keeps it); no

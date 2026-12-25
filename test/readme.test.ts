@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { Skewtape, type MatchedEvent } from "../src/index.js";
+import { Skewtape } from "../src/index.js";
 import { KalshiMock } from "./kalshi_mock.js";
 import { golden, MockAPI, params } from "./mock.js";
 
@@ -81,34 +81,34 @@ test("the README Kalshi block is the block below, and it runs against the mocks"
     // KALSHI-START
     const kalshi = sk.kalshi(); // public requests; with your own key: sk.kalshi({ accessKey: keyId, privateKey: pem })
 
-    // The live Kalshi markets of a matched event, found by the ticker its kalshi
-    // members carry.
-    const event = await sk.events.get("st_evt_00412");
-    for (const market of await kalshi.marketsFor(event)) {
-      console.log(market.ticker, market.status, market.yes_bid_dollars, market.yes_ask_dollars);
-    }
+    // One open market, then its book, its trades and its candlesticks.
+    const market = await kalshi.markets({ status: "open", limit: 1 }).first();
+    if (market === undefined) throw new Error("no open Kalshi market");
+    console.log(market.ticker, market.status, market.yes_bid_dollars, market.yes_ask_dollars);
 
-    const book = await kalshi.orderbook("KXKBORFI-26NOV030430SAMKTW-Y", { depth: 5 });
+    const book = await kalshi.orderbook(market.ticker, { depth: 5 });
     console.log(book.best_yes_bid, book.best_no_bid);
 
-    for await (const trade of kalshi.trades({ ticker: "KXKBORFI-26NOV030430SAMKTW-Y", since })) {
+    for await (const trade of kalshi.trades({ ticker: market.ticker, since })) {
       console.log(trade.created_time, trade.taker_outcome_side, trade.yes_price_dollars, trade.count_fp);
     }
 
-    const sticks = await kalshi.candlesticks("KXKBORFI-26NOV030430SAMKTW-Y", { period: "1h", since });
+    const sticks = await kalshi.candlesticks(market.ticker, { period: "1h", since });
     // KALSHI-END
     sticksSeen = sticks.length;
   } finally {
     globalThis.fetch = savedFetch;
     console.log = savedLog;
   }
-  const member = golden<MatchedEvent>("matched_event").members[0]!.market_id;
+  const ticker = golden<{ markets: Array<{ ticker: string }> }>("kalshi/markets_page1").markets[0]!.ticker;
   const paths = kalshiApi.requests.map((r) => new URL(r.url).pathname);
   assert.deepEqual(kalshiApi.hosts(), new Set(["external-api.kalshi.com"]));
-  assert.ok(paths.includes("/trade-api/v2/markets"));
-  assert.ok(paths.includes(`/trade-api/v2/markets/${member}/orderbook`));
+  const listed = kalshiApi.requests.filter((r) => new URL(r.url).pathname === "/trade-api/v2/markets");
+  assert.equal(listed.length, 1, "one /markets request for the one market");
+  assert.equal(new URL(listed[0]!.url).searchParams.get("status"), "open");
+  assert.ok(paths.includes(`/trade-api/v2/markets/${ticker}/orderbook`));
   assert.ok(paths.includes("/trade-api/v2/markets/trades"));
-  assert.ok(paths.includes(`/trade-api/v2/series/${member.split("-", 1)[0]}/markets/${member}/candlesticks`));
+  assert.ok(paths.includes(`/trade-api/v2/series/${ticker.split("-", 1)[0]}/markets/${ticker}/candlesticks`));
   assert.ok(sticksSeen > 0);
   assert.ok(kalshiApi.requests.every((r) => r.headers.get("x-api-key") === null));
 });
@@ -119,24 +119,25 @@ function backtestBlock(): string[] {
   return trimBlank(blocks[0]!.split("\n"));
 }
 
-const KALSHI_ROW = {
-  category: "quadratic:1",
-  effective_from: "2026-07-07T00:00:00Z",
+// The Limitless fee row (internal/fees/fees.yaml): one * row for every market.
+const LIMITLESS_ROW = {
+  category: "*",
+  effective_from: "2026-10-12T00:00:00Z",
   effective_to: null,
   formula: "quadratic",
   maker_rebate_params: {},
   min_fee_micros: null,
-  rounding: "up",
+  rounding: "nearest",
   schema_version: "1.0.0",
-  source_url: "https://kalshi.com/docs/kalshi-fee-schedule.pdf",
-  taker_params: { rate_micros: 70000, round_step_micros: 1 },
-  venue: "kalshi",
+  source_url: "https://docs.limitless.exchange/developers/migrate-to-new-trading-venues",
+  taker_params: { rate_micros: 50000, round_step_micros: 10 },
+  venue: "limitless",
 };
 
 test("the README backtest is the block below, and it runs against the mock", async () => {
   assert.deepEqual(heldLines("// BACKTEST-START", "// BACKTEST-END"), backtestBlock(), "the README's backtest block and this test hold the same lines");
   const api = new MockAPI();
-  api.pages["/v1/fees"] = [{ data: [KALSHI_ROW], next_cursor: null }];
+  api.pages["/v1/fees"] = [{ data: [LIMITLESS_ROW], next_cursor: null }];
   const sk = new Skewtape({ apiKey: "st_test_key", fetch: api.fetch });
   const printed: unknown[][] = [];
   const log = console.log;
@@ -145,11 +146,15 @@ test("the README backtest is the block below, and it runs against the mock", asy
   };
   try {
     // BACKTEST-START
-    // Two trades on a real Kalshi market that resolved yes on 3 Nov 2026; the prices are illustrative, not the market's.
+    // Two trades on the first market of the docs' sample event, which resolved on 3 Nov 2026. The event,
+    // its markets and the prices are made up for the docs: use a market and prices of your own.
+    const sample = await sk.events.get("st_evt_00412");
+    const member = sample.members[0]!;
+    const yes = (await sk.markets.get(member.venue, member.market_id)).outcomes[0]!.token_id;
     const result = await sk.backtest(
       [
-        { venue: "kalshi", market_id: "KXKBORFI-26NOV030430SAMKTW-Y", token_id: "yes", side: "buy", ts: "2026-11-02T10:00:00Z", size: "100", price: "0.40" },
-        { venue: "kalshi", market_id: "KXKBORFI-26NOV030430SAMKTW-Y", token_id: "yes", side: "sell", ts: "2026-11-02T20:00:00Z", size: "30", price: "0.62" },
+        { venue: member.venue, market_id: member.market_id, token_id: yes, side: "buy", ts: "2026-11-02T10:00:00Z", size: "100", price: "0.40" },
+        { venue: member.venue, market_id: member.market_id, token_id: yes, side: "sell", ts: "2026-11-02T20:00:00Z", size: "30", price: "0.62" },
       ],
       { asOf: "2026-11-04T00:00:00Z" },
     );
@@ -159,9 +164,11 @@ test("the README backtest is the block below, and it runs against the mock", asy
   } finally {
     console.log = log;
   }
-  // At 6 decimals: fees 1.68 and 0.49476; 70 shares worth 1 each after the yes resolution.
-  assert.deepEqual(printed[0], [46_425_240n, 48_600_000n, 2_174_760n, 6]);
-  assert.deepEqual(printed[1], ["yes", "resolved", "yes", 46_425_240n]);
+  // Limitless's * row at 6 decimals: fees 0.05 x 100 x 0.40 x 0.60 = 1.2 and 0.05 x 30 x 0.62 x 0.38
+  // = 0.3534; 70 shares worth 1 each after the Yes resolution.
+  const yes = golden<{ data: Array<{ outcomes: Array<{ token_id: string }> }> }>("markets").data[0]!.outcomes[0]!.token_id;
+  assert.deepEqual(printed[0], [47_046_600n, 48_600_000n, 1_553_400n, 6]);
+  assert.deepEqual(printed[1], [yes, "resolved", "Yes", 47_046_600n]);
   assert.equal(api.to("/v1/fills").length + api.to("/v1/candles").length, 0, "priced trades on a resolved market read no history: the example runs on Free and History");
 });
 
@@ -193,7 +200,7 @@ test("the README quickstart is the block below, and it runs against the mock", a
     // Five markets of one venue, in one call. limit is the most items a list
     // returns; without it a list is every item, read a page a call, each
     // against your plan's monthly calls.
-    for await (const market of sk.markets({ venue: "kalshi", limit: 5 })) {
+    for await (const market of sk.markets({ venue: "polymarket", limit: 5 })) {
       console.log(market.market_id, market.status, market.fee_category);
     }
 

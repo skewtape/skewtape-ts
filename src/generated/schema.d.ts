@@ -16,7 +16,9 @@ export interface paths {
          * @description The data policy in force, as the availability page shows it. The
          *     response lists the live venues and the features the policy decides:
          *     read_data for the REST API and the MCP data tools, live_data for the
-         *     live feed, download_bundle for the files. It also lists the rules
+         *     live feed, download_bundle for the files, publish_page for the
+         *     public event pages (the same for every country, so only "*" rules
+         *     decide it). It also lists the rules
          *     that change what a request gets. For a venue and a feature, take the
          *     rule for the request's country first, then the "*" rule, then the
          *     default. No API key is needed, and the answer can be cached: it holds
@@ -164,6 +166,12 @@ export interface paths {
          *
          *     Authentication: the X-API-Key header on the upgrade request, or the
          *     first message {"op":"auth","key":"st_live_..."} within 10 seconds.
+         *     The dashboard (dashboard.skewtape.com) sends a feed ticket instead,
+         *     {"op":"auth","ticket":"st_ft_..."}: one use, within 30 seconds, never
+         *     in the query string (an upgrade that carries ticket or key there is
+         *     refused, 401), and no cookie is read. A ticket that is unknown, expired or used
+         *     already is answered as a bad key is. Its connection counts with the
+         *     account's keys, and it holds as long as the session it came from.
          *
          *     Topics: markets, resolutions, trades and matched_events on Builder
          *     and Pro; event_spread on Pro only. A subscribe that names a topic
@@ -176,7 +184,7 @@ export interface paths {
          *
          *     From the client:
          *     {"op":"subscribe","topics":["markets","trades","event_spread"],
-         *     "venues":["kalshi"],"markets":[{"venue":"polymarket","market_id":"0x..."}],
+         *     "venues":["limitless"],"markets":[{"venue":"polymarket","market_id":"0x..."}],
          *     "events":["st_evt_00412"],"resume_from":123} replaces the
          *     subscription. topics is required; venues, markets and events are
          *     optional filters, ORed. events, matched event ids, narrows
@@ -380,8 +388,9 @@ export interface paths {
          *     broken by event_id; event_id compares byte by byte. order desc
          *     reverses the sort and its tie-breaker.
          *     An event with no published_at comes after every event that has one,
-         *     in both orders. Filters: min_confidence, resolution_equal, venue (any
-         *     active member), status. Free and History keep events whose resolves_at
+         *     in both orders. Filters: q (words of the question or of a venue's
+         *     name), min_confidence, resolution_equal, venue (any active member),
+         *     status. Free and History keep events whose resolves_at
          *     is null or at most 30 days in the past. Plans see status approved
          *     only.
          *     Link flags: each event carries links, one per two active members,
@@ -471,6 +480,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The matched events that have a public page
+         * @description Every matched event with a public page on skewtape.com/events, for
+         *     the website's build and its sitemap. An event has a page when it is
+         *     approved and published and at least two of its active members are
+         *     on venues the data policy lets the pages show (publish_page). The
+         *     list is read from the daily page snapshots, so every figure behind
+         *     it is a daily close, dated as_of, never a live price. Ordered by sort
+         *     (by default the shown members' volume in US dollars on the as_of day,
+         *     highest first, none last), then by event_id; q searches it, and a
+         *     page is read with the cursor or from an offset. No API key is needed,
+         *     the answer is the same for every country, and a shared cache may keep
+         *     it an hour. One address may call the public routes a set number of
+         *     times a minute (120 by default); past that they answer 429 with
+         *     Retry-After and X-RateLimit-Limit.
+         */
+        get: operations["listPublicEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/events/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One matched event's public page data
+         * @description What skewtape.com/events/{slug} shows, from the event's newest daily
+         *     snapshot: the question, each shown member's market, its daily closes
+         *     since its first trade and its volume on the as_of day, the spread at
+         *     the close, and each member's resolution steps. Every price is the
+         *     last trade of a UTC day, dated, never a live price. A member on a
+         *     venue the data policy keeps off the pages (publish_page) is left
+         *     out, and an event left with fewer than two members has no page
+         *     (404), as has an event whose page has no snapshot yet. A slug never changes. An event merged into another answers
+         *     301 with the other's page in Location; a retired event answers 410.
+         *     No API key is needed, the answer is the same for every country, and
+         *     a shared cache may keep it an hour.
+         */
+        get: operations["getPublicEvent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/quote-context/{event_id}": {
         parameters: {
             query?: never;
@@ -491,6 +562,65 @@ export interface paths {
          *     which.
          */
         get: operations["getQuoteContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/resolution_ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the resolution ledger of matched events
+         * @description How each published matched event resolved on every venue it spans:
+         *     the agreement across the venues, and per member its current outcome
+         *     and whether it was disputed or reversed. One entry per event, newest
+         *     resolved_at first, ties by event_id; an event no member has resolved
+         *     yet comes after the others. Builder and above.
+         *
+         *     An event is listed when at least two of its active members are
+         *     served to the request: a member whose venue the data policy blocks
+         *     (a pending venue, such as Kalshi today) is listed with blocked true
+         *     and no outcome, and the agreement counts only the served members.
+         *     Filters combine: an event is listed when it passes every filter
+         *     given. GET /v1/resolution_ledger/{event_id} adds every member's
+         *     steps.
+         */
+        get: operations["listResolutionLedger"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/resolution_ledger/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The resolution ledger of one matched event
+         * @description One matched event's ledger entry with every served member's steps:
+         *     each resolution event skewtape stored for the member's market, in
+         *     seq order, as GET /v1/resolutions serves it (the rules text in force
+         *     at each step where the data policy ships it). An event that is not
+         *     published, or has fewer than two served active members, is 404, as
+         *     is a missing one; the response never says which. A read past its
+         *     time bound is 503 with Retry-After: send it again after those
+         *     seconds. Builder and above.
+         */
+        get: operations["getResolutionLedgerEvent"];
         put?: never;
         post?: never;
         delete?: never;
@@ -540,12 +670,23 @@ export interface paths {
         };
         /**
          * List enabled venues
-         * @description Every venue skewtape serves: its key, whether it is in beta, notices
-         *     about its data (flags), the rights and earliest history of each kind
-         *     of data, and how many of its closed markets have a final resolution.
-         *     Not paged. `planned` lists the venues skewtape plans to serve and does
-         *     not serve yet, with their identity only; each moves to `data` once
-         *     skewtape serves it.
+         * @description Every venue skewtape lists, with what a buyer needs to know of it:
+         *     its key and name, whether it is in beta, notices about its data
+         *     (flags), its status (live or pending), whether its data is served
+         *     and on which surfaces, the earliest history and the live coverage of
+         *     each kind of data, what each plan reads of it, the redistribution
+         *     terms, and how many of its closed markets have a final resolution.
+         *     Every value is read from the rules the API applies. A pending venue
+         *     shows its status and one sentence, and nothing else of its data.
+         *     Not paged. `planned` lists the venues skewtape plans to serve and
+         *     does not ingest yet, with their identity only. `counts` gives how
+         *     many venues have each status.
+         *
+         *     The API key is optional here: the answer holds no market data and is
+         *     the same for every plan. With no key, the call counts against no
+         *     quota, and the answer carries Cache-Control public for five minutes
+         *     and no rate-limit headers. With a key, the key is checked and the
+         *     call counts as any data call, with the answers below.
          */
         get: operations["listVenues"];
         put?: never;
@@ -596,10 +737,10 @@ export interface components {
             version: string;
         };
         /**
-         * @description read_data is the REST API and the MCP data tools, live_data the live feed, download_bundle the files.
+         * @description read_data is the REST API and the MCP data tools, live_data the live feed, download_bundle the files, publish_page the public event pages.
          * @enum {string}
          */
-        AvailabilityFeature: "read_data" | "live_data" | "download_bundle";
+        AvailabilityFeature: "read_data" | "live_data" | "download_bundle" | "publish_page";
         AvailabilityRule: {
             /** @description "*" for every country, else the upper-case ISO 3166-1 alpha-2 codes the rule applies to. */
             countries: "*" | string[];
@@ -611,7 +752,7 @@ export interface components {
             feature: components["schemas"]["AvailabilityFeature"];
             /** @description The fields that are null, on a mask. */
             mask_fields?: string[];
-            /** @description Why, on a block or mask (licence_undecided, licence_derived_only or geo_policy); absent on an allow. */
+            /** @description Why, on a block or mask (licence_undecided, licence_derived_only, geo_policy or venue_unavailable); absent on an allow. */
             reason_code?: string;
             /** @example polymarket */
             venue: string;
@@ -624,6 +765,7 @@ export interface components {
              * @example polymarket
              */
             slug: string;
+            status?: components["schemas"]["VenueStatus"];
         };
         Bundle: {
             description: string;
@@ -761,8 +903,8 @@ export interface components {
         ErrorBody: {
             /**
              * @description Set on blocked: why the data policy withholds this venue's data
-             *     (licence_undecided, licence_derived_only or geo_policy). Null
-             *     otherwise.
+             *     (licence_undecided, licence_derived_only, geo_policy or
+             *     venue_unavailable). Null otherwise.
              */
             block_reason_code?: string | null;
             code: components["schemas"]["ErrorCode"];
@@ -796,7 +938,9 @@ export interface components {
             resets_at?: string | null;
             /**
              * Format: uri
-             * @description Set on quota_exceeded: URL for upgrading the plan. Null otherwise.
+             * @description Set on quota_exceeded and forbidden_plan: where to compare and
+             *     change plans. Null otherwise.
+             * @example https://www.skewtape.com/#pricing
              */
             upgrade_url?: string | null;
         };
@@ -891,6 +1035,11 @@ export interface components {
             data: components["schemas"]["Fee"][];
             next_cursor: components["schemas"]["NextCursor"];
         };
+        /**
+         * @description A live feed topic a client may subscribe to (GET /v1/feed).
+         * @enum {string}
+         */
+        FeedTopic: "markets" | "resolutions" | "trades" | "event_spread" | "matched_events";
         Fill: {
             /**
              * Format: int64
@@ -899,8 +1048,8 @@ export interface components {
              */
             block_number?: number | null;
             /**
-             * @description Why fields are withheld: licence_undecided, licence_derived_only or
-             *     geo_policy. Null when blocked is false.
+             * @description Why fields are withheld: licence_undecided, licence_derived_only,
+             *     geo_policy or venue_unavailable. Null when blocked is false.
              */
             block_reason_code: string | null;
             /**
@@ -910,13 +1059,19 @@ export interface components {
              */
             blocked: boolean;
             /**
+             * Format: date-time
+             * @description When skewtape first stored the fill: the write time of the earliest copy it holds, UTC, to the millisecond. A fill stored again later keeps its first time. Null for a fill stored before schema 1.18.0, whose time was not kept. Added in schema 1.18.0.
+             * @example 2026-12-22T07:04:09.518Z
+             */
+            captured_at?: string | null;
+            /**
              * Format: int64
-             * @description The chain the trade was published on, as its EIP-155 chain id: 137 Polygon, 1 Ethereum, 8453 Base, 56 BNB Smart Chain, 2741 Abstract, 59144 Linea; block_number is that chain's. Null when the venue has no chain. Rows written before 1.4.0 read as their venue's chain.
+             * @description The chain the trade was published on, as its EIP-155 chain id: 137 Polygon, 1 Ethereum, 8453 Base, 56 BNB Smart Chain, 2741 Abstract, 59144 Linea, 42220 Celo; block_number is that chain's. Null when the venue has no chain. Rows written before 1.4.0 read as their venue's chain.
              * @example 137
              */
             chain_id?: number | null;
             /**
-             * @description Venue contract version such as v1, v2 or v3; for polymarket the V1 exchanges, the CTF V2 exchanges and ExchangeV3.
+             * @description Venue contract version such as v1, v2 or v3; for polymarket the V1 exchanges, the CTF V2 exchanges and ExchangeV3; for predictfun ctf, negrisk, yield_ctf and yield_negrisk on its first stack, and predict on the Predict protocol.
              * @example v2
              */
             contract_version: string;
@@ -940,7 +1095,7 @@ export interface components {
             leg: "maker" | "taker";
             /**
              * Format: int64
-             * @description Log index of the fill's event on chain. 0 on Kalshi, which has no chain log.
+             * @description Log index of the fill's event on chain. 0 on Kalshi, which has no chain log. On a predictfun fill of contract_version predict, whose match one log holds whole, the log's index times 1000 plus the order's place in it: 0 the taker's, then the makers' from 1. For predict rows, the on-chain log index is floor(log_index / 1000) and the order's place is log_index mod 1000.
              * @example 41
              */
             log_index: number;
@@ -1030,8 +1185,8 @@ export interface components {
         };
         Market: {
             /**
-             * @description Why fields are withheld: licence_undecided, licence_derived_only or
-             *     geo_policy. Null when blocked is false.
+             * @description Why fields are withheld: licence_undecided, licence_derived_only,
+             *     geo_policy or venue_unavailable. Null when blocked is false.
              */
             block_reason_code: string | null;
             /**
@@ -1062,7 +1217,7 @@ export interface components {
              *     moved by a scheduled change only on the markets open at its time.
              *     Null until the venue has told us, and null when the data policy
              *     withholds it.
-             * @example quadratic:1
+             * @example sports
              */
             fee_category?: string | null;
             /**
@@ -1089,7 +1244,7 @@ export interface components {
             last_trade_at?: string | null;
             /**
              * @description Venue-native market identifier.
-             * @example KXKBORFI-26NOV030430SAMKTW-Y
+             * @example 0x9cdfea76716f6758fdae216d77f76dfcd17f5d16bd43d884bb263775f6d759d5
              */
             market_id: string;
             /**
@@ -1107,7 +1262,7 @@ export interface components {
             quality_flags: string[];
             /**
              * @description Market question text as published by the venue.
-             * @example Samsung Lions vs KT Wiz: First Inning Run?
+             * @example Example League, game of 3 Nov 2026: will either team score a run in the first inning?
              */
             question?: string | null;
             /**
@@ -1118,9 +1273,7 @@ export interface components {
             rules_hash?: string | null;
             /**
              * @description Full resolution rules text when available.
-             * @example If either team scores a run in the first inning of the Samsung Lions vs KT Wiz professional Korea KBO baseball game originally scheduled for Nov 3, 2026 at 4:30 AM EST, then the market resolves to Yes.
-             *
-             *     Kalshi is not affiliated, associated, authorized, endorsed by, or in any way officially connected with the Governing League. All trademarks, logos, and brand names are the property of their respective owners.
+             * @example This market resolves to Yes if either team scores a run in the first inning of the Example League game scheduled for 3 Nov 2026. Otherwise it resolves to No.
              */
             rules_text?: string | null;
             /**
@@ -1132,7 +1285,7 @@ export interface components {
             slug?: string | null;
             /**
              * @description Source that supplied the market text.
-             * @example venue_api
+             * @example chain
              * @enum {string}
              */
             source_kind: "chain" | "venue_api" | "bulk_dataset";
@@ -1150,7 +1303,7 @@ export interface components {
             updated_at: string;
             /**
              * @description Venue key that owns this market.
-             * @example kalshi
+             * @example limitless
              */
             venue: string;
             /**
@@ -1223,7 +1376,7 @@ export interface components {
             published_at?: string | null;
             /**
              * @description Canonical question this matched event stands for, in the words of a member whose text the data policy ships for this request. With no such member it reads as the first active member's venue:market_id, for example polymarket:0xabc.
-             * @example Samsung Lions vs KT Wiz: First Inning Run?
+             * @example Example League, game of 3 Nov 2026: will either team score a run in the first inning?
              */
             question_canonical: string;
             /**
@@ -1308,7 +1461,7 @@ export interface components {
         MatchedEventLink: {
             /**
              * @description Key (venue:market_id) of one of the two members, the first of the two by venue then market id, in byte order.
-             * @example kalshi:KXKBORFI-26NOV030430SAMKTW-Y
+             * @example limitless:0x9cdfea76716f6758fdae216d77f76dfcd17f5d16bd43d884bb263775f6d759d5
              */
             a: string;
             /**
@@ -1380,7 +1533,8 @@ export interface components {
         MatchedEventMember: {
             /**
              * @description Why this member's data is withheld: licence_undecided,
-             *     licence_derived_only or geo_policy. Null when blocked is false.
+             *     licence_derived_only, geo_policy or venue_unavailable. Null when
+             *     blocked is false.
              */
             block_reason_code: string | null;
             /**
@@ -1393,7 +1547,7 @@ export interface components {
             blocked: boolean;
             /**
              * @description Venue-native market identifier of this member.
-             * @example KXKBORFI-26NOV030430SAMKTW-Y
+             * @example 0x9cdfea76716f6758fdae216d77f76dfcd17f5d16bd43d884bb263775f6d759d5
              */
             market_id: string;
             /**
@@ -1423,7 +1577,7 @@ export interface components {
             rule_variant_notes?: string | null;
             /**
              * @description Venue label for the no side. Binary markets only.
-             * @example Yes
+             * @example No
              */
             side_no_label?: string | null;
             /**
@@ -1439,7 +1593,7 @@ export interface components {
             status: "active" | "inactive";
             /**
              * @description Venue key of this member market.
-             * @example kalshi
+             * @example limitless
              */
             venue: string;
         };
@@ -1456,7 +1610,7 @@ export interface components {
             label: string;
             /**
              * @description Venue token or outcome identifier.
-             * @example yes
+             * @example 3857084519105219403220943466547275050198386651085177385824487689481135956290
              */
             token_id: string;
         };
@@ -1567,7 +1721,8 @@ export interface components {
         PairMember: {
             /**
              * @description Why this member's data is withheld: licence_undecided,
-             *     licence_derived_only or geo_policy. Null when blocked is false.
+             *     licence_derived_only, geo_policy or venue_unavailable. Null when
+             *     blocked is false.
              */
             block_reason_code: string | null;
             /**
@@ -1579,7 +1734,7 @@ export interface components {
             blocked: boolean;
             /**
              * @description Venue-native market identifier of this member.
-             * @example KXKBORFI-26NOV030430SAMKTW-Y
+             * @example 0x9cdfea76716f6758fdae216d77f76dfcd17f5d16bd43d884bb263775f6d759d5
              */
             market_id: string;
             /**
@@ -1594,10 +1749,15 @@ export interface components {
             };
             /**
              * @description Venue key of this member market.
-             * @example kalshi
+             * @example limitless
              */
             venue: string;
         };
+        /**
+         * @description A REST dataset a plan may read.
+         * @enum {string}
+         */
+        PlanDataset: "markets" | "resolutions" | "fees" | "matched_events" | "candles" | "fills";
         /**
          * @description Plan id: free, history, builder, pro or team, the plans sold online,
          *     or business or enterprise, the contract plans: skewtape assigns them
@@ -1643,6 +1803,378 @@ export interface components {
              * @example cme_events
              */
             slug: string;
+            /**
+             * @description Always planned, so a reader can merge planned with data by status.
+             * @example planned
+             * @enum {string}
+             */
+            status?: "planned";
+        };
+        /**
+         * @description agreed for the states agreed and voided, disagreed for disagreed, pending for open and resolving.
+         * @enum {string}
+         */
+        PublicEventAgreement: "agreed" | "disagreed" | "pending";
+        /**
+         * @description The event's section of skewtape.com/events, decided once when its
+         *     page is made: from a member's venue category (the Polymarket
+         *     member's first), else the matched event's own category, else the
+         *     question's words, else other.
+         * @enum {string}
+         */
+        PublicEventCategory: "politics" | "sports" | "business" | "economy" | "tech" | "culture" | "crypto" | "world" | "other";
+        /** @description One page of the matched events with a public page (GET /v1/public/events). */
+        PublicEventList: {
+            items: components["schemas"]["PublicEventSummary"][];
+            /** @description Pass as cursor for the next page; null on the last. */
+            next_cursor: string | null;
+            /**
+             * Format: date
+             * @description The newest snapshot day among all the events with a page, UTC; null when none has one yet.
+             * @example 2026-12-22
+             */
+            snapshot_date: string | null;
+            /**
+             * Format: int32
+             * @description How many events match the filters, over every page.
+             * @example 362
+             */
+            total: number;
+        };
+        /** @description One shown member of an event's page. */
+        PublicEventMember: {
+            /**
+             * @description The charted outcome in the event's terms, by the rule outcome
+             *     follows: the outcome's own name where a venue names it (a team
+             *     match reads as the team), else yes or no when the event has a Yes
+             *     and a No. Null when the event's terms do not place it (no member
+             *     names the sides, or the venue's text that would is withheld), and
+             *     in a snapshot written before 24 Dec 2026 until the next one. Name
+             *     a chart by it rather than by charted_outcome, the venue's label.
+             * @example yes
+             */
+            charted_event_outcome: string | null;
+            /**
+             * @description The member's own label for the outcome charted: the one its
+             *     outcome map gives the event's Yes, so every member prices the same
+             *     side (a venue that asks the question the other way round charts
+             *     its No). Its first outcome when the event names no Yes. Null when
+             *     the market lists no outcome.
+             * @example Yes
+             */
+            charted_outcome: string | null;
+            /**
+             * Format: int64
+             * @description The charted outcome's newest daily close on or before snapshot_date, in millionths of a US dollar a share.
+             * @example 610000
+             */
+            close_micros: number | null;
+            /** Format: date */
+            close_on: string | null;
+            /** @description Whether any step is a dispute. */
+            disputed: boolean;
+            market_id: string;
+            /** @description The market's own question where the data policy lets the pages show its text; null otherwise. */
+            market_title: string | null;
+            /**
+             * Format: uri
+             * @description The market's page on its venue; null where the venue's link_out is false (GET /v1/venues) or skewtape holds no address for the market.
+             */
+            market_url: string | null;
+            /** @example Polymarket */
+            name: string;
+            /**
+             * @description The current step's outcome in the event's terms: the outcome's own
+             *     name where a venue names it (a team match reads as the team), else
+             *     yes or no when the event has a Yes and a No (the sides
+             *     charted_outcome follows), in one casing for every member. Null
+             *     when the step names none, is a void, or names an outcome the event
+             *     does not place; never a venue's bare label (see venue_outcome).
+             * @example yes
+             */
+            outcome: string | null;
+            /**
+             * Format: int64
+             * @description The daily close before close_micros; null with fewer than two.
+             * @example 570000
+             */
+            prev_close_micros: number | null;
+            /** Format: date */
+            prev_close_on: string | null;
+            /** @description Whether any step is a reset. */
+            reset: boolean;
+            /**
+             * Format: date-time
+             * @description The current step's time once it is resolved or voided, UTC.
+             */
+            resolved_at: string | null;
+            /** @description Whether any step is a reversal. */
+            reversed: boolean;
+            status: components["schemas"]["PublicEventStatus"];
+            /** @description Every resolution step of the market, in seq order. */
+            steps: components["schemas"]["PublicEventStep"][];
+            /** @example polymarket */
+            venue: string;
+            /**
+             * @description The current step's outcome in the venue's words (its label, or Kalshi's yes or no).
+             * @example 2
+             */
+            venue_outcome: string | null;
+            /**
+             * Format: int64
+             * @description The market's traded size on snapshot_date, every outcome, in millionths of a contract; null when it did not trade that day.
+             */
+            volume_24h_contracts_micros: number | null;
+            /**
+             * Format: int64
+             * @description The same trades' notional in millionths of a US dollar; null when it did not trade that day.
+             */
+            volume_24h_usd_micros: number | null;
+        };
+        /**
+         * @description One matched event's public page data (GET /v1/public/events/{slug}),
+         *     from its newest daily snapshot.
+         */
+        PublicEventPage: {
+            agreement: components["schemas"]["PublicEventAgreement"];
+            category: components["schemas"]["PublicEventCategory"];
+            event_id: string;
+            /** Format: date */
+            first_close_on: string | null;
+            indexable: boolean;
+            /** Format: date */
+            last_close_on: string | null;
+            /**
+             * Format: date-time
+             * @description When the matched event was first published, UTC. Each member's daily closes start at its own first trade, which may come before or after it.
+             */
+            matched_at: string | null;
+            members: components["schemas"]["PublicEventMember"][];
+            question: string;
+            /**
+             * @description Three to five other events with a page: the same category first,
+             *     newest last_close_on first, then by volume_24h_usd_micros;
+             *     filled from every category when the same category has fewer than
+             *     three. Fewer only when fewer pages exist.
+             */
+            related: components["schemas"]["PublicEventSummary"][];
+            /** @description Whether the members resolve under equal rules, as the matcher read them. */
+            resolution_equal: boolean;
+            /** Format: date */
+            resolved_on: string | null;
+            /** Format: date */
+            resolves_on: string | null;
+            /** @description The matcher's note on how the members' rules differ. */
+            rule_note: string | null;
+            /** @description One entry a shown member, in member order. */
+            series: components["schemas"]["PublicEventSeries"][];
+            slug: string;
+            /**
+             * Format: date
+             * @description The UTC day of the snapshot. Every close and volume is of that day or before.
+             * @example 2026-12-22
+             */
+            snapshot_date: string;
+            /** @description The spread at the close of the snapshot's day; null when fewer than two shown members traded that day, or once agreed, disagreed or voided. */
+            spread: components["schemas"]["PublicEventSpread"] | null;
+            state: components["schemas"]["PublicEventState"];
+        };
+        /** @description One daily close. */
+        PublicEventPoint: {
+            /**
+             * Format: int64
+             * @description The last trade of the UTC day, in millionths of a US dollar a share.
+             * @example 440000
+             */
+            close_micros: number;
+            /**
+             * Format: date
+             * @example 2026-10-24
+             */
+            date: string;
+        };
+        /** @description One shown member's daily closes since its first trade, oldest first. A day with no trade has no point. */
+        PublicEventSeries: {
+            market_id: string;
+            points: components["schemas"]["PublicEventPoint"][];
+            venue: string;
+        };
+        /** @description The highest daily close minus the lowest among the shown members that traded on the snapshot's day, before fees. */
+        PublicEventSpread: {
+            /**
+             * @description The closes are trade prices, before any fee.
+             * @enum {string}
+             */
+            basis: "before_fees";
+            /**
+             * @description The venue of the highest close.
+             * @example limitless
+             */
+            hi: string;
+            /**
+             * @description The venue of the lowest close.
+             * @example polymarket
+             */
+            lo: string;
+            /**
+             * Format: int64
+             * @description The spread in millionths of a US dollar a share.
+             * @example 50000
+             */
+            micros: number;
+        };
+        /**
+         * @description From each shown member's current resolution step. voided: every one
+         *     voided. agreed: every one resolved to the same outcome as the event
+         *     names it. disagreed: every one resolved or voided, with two
+         *     different outcomes or a void beside a resolution. resolving: a
+         *     member has a step and the others are not all done. open: no member
+         *     has a step. A reversed step is not final: the venue's next step
+         *     settles it.
+         * @enum {string}
+         */
+        PublicEventState: "open" | "resolving" | "agreed" | "disagreed" | "voided";
+        /**
+         * @description A member's current resolution step type, or open when its market has no step.
+         * @enum {string}
+         */
+        PublicEventStatus: "open" | "pending" | "proposed" | "disputed" | "reset" | "resolved" | "reversed" | "voided";
+        /** @description One resolution step of a member market. */
+        PublicEventStep: {
+            /**
+             * Format: date-time
+             * @description The step's time, UTC.
+             * @example 2026-12-16T10:02:00Z
+             */
+            at: string | null;
+            /**
+             * @description The same outcome in the event's terms, as the member's outcome
+             *     field gives it: the outcome's name where a venue names it, else
+             *     yes or no. Null for a void, a step that names no outcome, or one
+             *     the event does not place.
+             * @example yes
+             */
+            event_outcome: string | null;
+            /**
+             * @description The step's outcome in the venue's words.
+             * @example 2
+             */
+            outcome: string | null;
+            /**
+             * Format: int32
+             * @example 1
+             */
+            seq: number;
+            /**
+             * @description Transaction hash or API reference for this step, as on GET /v1/resolutions.
+             * @example 0x1d73a9e2b6c0f4d85e1b7a3c9f20d6e4b8a5c7f1e3d9b2a6c4e8f0a1b3d5c5f0:9
+             */
+            source_ref: string | null;
+            type: components["schemas"]["PublicEventStepType"];
+        };
+        /**
+         * @description A resolution step's type, as on GET /v1/resolutions.
+         * @enum {string}
+         */
+        PublicEventStepType: "pending" | "proposed" | "disputed" | "reset" | "resolved" | "reversed" | "voided";
+        /** @description One event of the index, from its newest daily snapshot. */
+        PublicEventSummary: {
+            agreement: components["schemas"]["PublicEventAgreement"];
+            /**
+             * Format: date
+             * @description The UTC day of this event's snapshot. Every close and volume is of that day or before.
+             * @example 2026-12-22
+             */
+            as_of: string;
+            category: components["schemas"]["PublicEventCategory"];
+            /** @example st_evt_00731 */
+            event_id: string;
+            /**
+             * Format: date
+             * @description The earliest daily close of the shown members; null before any trade.
+             */
+            first_close_on: string | null;
+            /** @description Whether the shown members' daily closes span two or more UTC days. A page with less is noindex and off the sitemap. */
+            indexable: boolean;
+            /**
+             * Format: date
+             * @description The newest daily close of the shown members; null before any trade.
+             */
+            last_close_on: string | null;
+            /**
+             * Format: date-time
+             * @description When the matched event was first published, UTC.
+             * @example 2026-12-03T02:12:44Z
+             */
+            matched_at: string | null;
+            /**
+             * Format: int32
+             * @description How many members the page shows, two or more.
+             * @example 2
+             */
+            member_count: number;
+            /**
+             * @description The event's question, from a member whose text the data policy lets the pages show; else the first member's venue:market_id.
+             * @example Will the Halden Bay transit levy pass by 31 Mar 2027?
+             */
+            question: string;
+            /**
+             * Format: date
+             * @description Once agreed, disagreed or voided, the day of the latest current step among the members, UTC.
+             */
+            resolved_on: string | null;
+            /**
+             * Format: date
+             * @description The event's planned resolution day, UTC.
+             * @example 2027-03-31
+             */
+            resolves_on: string | null;
+            /**
+             * @description The page's slug, skewtape.com/events/{slug}. It never changes.
+             * @example will-the-halden-bay-transit-levy-pass-by-31-mar-2027
+             */
+            slug: string;
+            state: components["schemas"]["PublicEventState"];
+            /** @description The shown members, in the matched event's member order. */
+            venues: components["schemas"]["PublicEventVenue"][];
+            /**
+             * Format: int64
+             * @description The shown members' traded notional on the as_of day, in millionths of a US dollar; null when none traded that day.
+             * @example 40900000000
+             */
+            volume_24h_usd_micros: number | null;
+        };
+        /** @description One shown member, as the index shows it. */
+        PublicEventVenue: {
+            /**
+             * Format: int64
+             * @description The charted outcome's newest daily close on or before as_of, in millionths of a US dollar a share; null before its first trade.
+             * @example 610000
+             */
+            close_micros: number | null;
+            /**
+             * Format: date
+             * @description The day of close_micros.
+             */
+            close_on: string | null;
+            /**
+             * @description The venue's name as the pages write it.
+             * @example Polymarket
+             */
+            name: string;
+            /**
+             * @description The current step's outcome in the event's terms: the outcome's own
+             *     name where a venue names it (a team match reads as the team), else
+             *     yes or no when the event has a Yes and a No (the sides
+             *     charted_outcome follows), in one casing for every member. Null
+             *     when the step names none, is a void, or names an outcome the event
+             *     does not place; never a venue's bare label (see venue_outcome).
+             * @example yes
+             */
+            outcome: string | null;
+            status: components["schemas"]["PublicEventStatus"];
+            /** @example polymarket */
+            venue: string;
         };
         QuoteContext: {
             /**
@@ -1660,7 +2192,7 @@ export interface components {
             members: components["schemas"]["QuoteContextMember"][];
             /**
              * @description Canonical question the event stands for, as on the matched event. It is a member's words, or the first active member's venue:market_id (for example polymarket:0xabc) when the data policy ships no member's text for this request.
-             * @example Samsung Lions vs KT Wiz: First Inning Run?
+             * @example Example League, game of 3 Nov 2026: will either team score a run in the first inning?
              */
             question_canonical: string;
             /**
@@ -1679,7 +2211,8 @@ export interface components {
         QuoteContextMember: {
             /**
              * @description Why this member's data is withheld: licence_undecided,
-             *     licence_derived_only or geo_policy. Null when blocked is false.
+             *     licence_derived_only, geo_policy or venue_unavailable. Null when
+             *     blocked is false.
              */
             block_reason_code: string | null;
             /**
@@ -1698,7 +2231,7 @@ export interface components {
              * @description The fee category that prices the member's market (markets.fee_category,
              *     which can join several names on Polymarket); null when the market
              *     has none or the data policy withholds it.
-             * @example quadratic:1
+             * @example sports
              */
             fee_category: string | null;
             /**
@@ -1711,8 +2244,11 @@ export interface components {
              */
             fee_per: "order" | "level";
             /**
-             * @description ok: fee is the row in force for the market's fee category at as_of.
-             *     no_row: no row is in force (or the market has no fee category).
+             * @description ok: fee is the row in force at as_of for the market's fee
+             *     category, or the venue's * row when there is none (as fees.Select
+             *     and the Fees page's step 2 take it). no_row: no such row is in
+             *     force; a market with no fee category on a venue with no * row,
+             *     such as Polymarket, has none.
              *     masked: the data policy withholds the fee category, which a fee
              *     row would give back. blocked: the member is blocked. Only ok
              *     carries a fee; sk.quote counts no fee for the others and says so.
@@ -1722,7 +2258,7 @@ export interface components {
             fee_status: "ok" | "no_row" | "masked" | "blocked";
             /**
              * @description Venue-native market identifier of this member.
-             * @example KXKBORFI-26NOV030430SAMKTW-Y
+             * @example 0x9cdfea76716f6758fdae216d77f76dfcd17f5d16bd43d884bb263775f6d759d5
              */
             market_id: string;
             /**
@@ -1755,7 +2291,7 @@ export interface components {
             tokens: components["schemas"]["Outcome"][];
             /**
              * @description Venue key of this member market.
-             * @example kalshi
+             * @example limitless
              */
             venue: string;
         };
@@ -1779,12 +2315,12 @@ export interface components {
             is_current: boolean;
             /**
              * @description Venue-native market identifier.
-             * @example KXKBORFI-26NOV030430SAMKTW-Y
+             * @example 0x9cdfea76716f6758fdae216d77f76dfcd17f5d16bd43d884bb263775f6d759d5
              */
             market_id: string;
             /**
              * @description The outcome this event sets or proposes, when it sets one. The outcome's label on Polymarket (1 or 2), and its token_id on Kalshi (yes or no), where both outcomes can carry one label.
-             * @example yes
+             * @example Yes
              */
             outcome?: string | null;
             /**
@@ -1806,13 +2342,13 @@ export interface components {
             seq: number;
             /**
              * @description Source of this event.
-             * @example venue_api
+             * @example chain
              * @enum {string}
              */
             source_kind: "chain" | "venue_api" | "bulk_dataset";
             /**
              * @description Transaction hash or API reference for this event.
-             * @example KXKBORFI-26NOV030430SAMKTW-Y
+             * @example 0x1f500680c8d3a90c9dba0edd3ce430926c7f254773ff11c4f4b18e4b38317e07:41
              */
             source_ref?: string | null;
             /**
@@ -1822,14 +2358,141 @@ export interface components {
              *     them; on Polymarket US the settlement price it read; on Hyperliquid
              *     its settlement details. Null where there is none, and where the
              *     data policy withholds the venue's rules_text for your request.
-             * @example If either team scores a run in the first inning of the Samsung Lions vs KT Wiz professional Korea KBO baseball game originally scheduled for Nov 3, 2026 at 4:30 AM EST, then the market resolves to Yes.
-             *
-             *     Kalshi is not affiliated, associated, authorized, endorsed by, or in any way officially connected with the Governing League. All trademarks, logos, and brand names are the property of their respective owners.
+             * @example This market resolves to Yes if either team scores a run in the first inning of the Example League game scheduled for 3 Nov 2026. Otherwise it resolves to No.
              */
             source_text?: string | null;
             /**
              * @description Venue key that owns this market.
-             * @example kalshi
+             * @example limitless
+             */
+            venue: string;
+        };
+        /**
+         * @description How a matched event's served active members resolved, from the
+         *     steps skewtape stored. A member is final when its current step is
+         *     resolved or voided. agreed: every member is final, none voided, and
+         *     all name the same outcome of the event (each member's outcome read
+         *     through its outcome_map). disagreed: every member is final, none
+         *     voided, and they do not all name the same outcome. not_comparable:
+         *     every member is final, but one's outcome cannot be named as an
+         *     outcome of the event, or a void stands beside a paid outcome (a
+         *     venue can store a 50-50 split as a void, so that is not read as a
+         *     disagreement). partial: some members are final, some not. pending:
+         *     none is final. voided: every member is final and voided.
+         * @enum {string}
+         */
+        ResolutionLedgerAgreement: "agreed" | "disagreed" | "not_comparable" | "partial" | "pending" | "voided";
+        ResolutionLedgerEntry: {
+            agreement: components["schemas"]["ResolutionLedgerAgreement"];
+            /**
+             * @description Whether a served member's resolution was disputed at least once.
+             * @example true
+             */
+            disputed: boolean;
+            /**
+             * @description The matched event.
+             * @example st_evt_00412
+             */
+            event_id: string;
+            /** @description The event's members, in the event's order. */
+            members: components["schemas"]["ResolutionLedgerMember"][];
+            /**
+             * @description As on the matched event (GET /v1/matched_events/{event_id}).
+             * @example polymarket:0x8b2e5f0c4d7a19e3b6f2c8a0d4e7b1f39c5a2d8e6b0f4c7a1d9e3b5f8c2a6d40
+             */
+            question_canonical: string;
+            /**
+             * @description As on the matched event: the matcher's reading of the members'
+             *     rules, that every active member resolves the same way. agreement
+             *     is what the stored steps say; an event can read resolution_equal
+             *     true and agreement disagreed.
+             * @example true
+             */
+            resolution_equal: boolean;
+            /** @description As on the matched event. */
+            resolution_source: string | null;
+            /**
+             * Format: date-time
+             * @description The latest resolved_at among the served active members whose current step is final; null when none is.
+             * @example 2026-11-03T12:41:09Z
+             */
+            resolved_at: string | null;
+            /**
+             * Format: date-time
+             * @description As on the matched event.
+             * @example 2026-11-03T10:00:16Z
+             */
+            resolves_at: string | null;
+            /**
+             * @description Whether a served member's outcome was reversed at least once.
+             * @example false
+             */
+            reversed: boolean;
+            /**
+             * @description As on the matched event.
+             * @example
+             */
+            rule_note: string;
+        };
+        ResolutionLedgerList: {
+            data: components["schemas"]["ResolutionLedgerEntry"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        ResolutionLedgerMember: {
+            /** @description The policy's reason code when blocked, such as venue_unavailable; null otherwise. */
+            block_reason_code: string | null;
+            /**
+             * @description Whether the data policy blocks this member's venue for the request (a pending venue, such as Kalshi today). A blocked member carries no step, no outcome and no times, and counts nowhere.
+             * @example false
+             */
+            blocked: boolean;
+            /**
+             * @description Whether this member's resolution was disputed at least once.
+             * @example true
+             */
+            disputed: boolean;
+            /**
+             * @description That outcome in the event's terms. The outcome's name when any member's market names its outcomes (two teams, say), on every member alike; else yes or no when the event has a Yes and a No (the outcome the member's side_yes_label or side_no_label labels on GET /v1/matched_events). Never a bare 1 or 2. Null when the member is not final, is voided, or the event's terms do not place its outcome.
+             * @example yes
+             */
+            event_outcome: string | null;
+            /**
+             * @description The member's current step, as GET /v1/resolutions names it (pending, proposed, disputed, reset, resolved, reversed or voided); null when skewtape stored none or the member is blocked.
+             * @example resolved
+             */
+            event_type: string | null;
+            /**
+             * @description Venue-native market identifier.
+             * @example 0x8b2e5f0c4d7a19e3b6f2c8a0d4e7b1f39c5a2d8e6b0f4c7a1d9e3b5f8c2a6d40
+             */
+            market_id: string;
+            /**
+             * @description The current step's outcome as the venue labels it, as on GET /v1/resolutions; null when it names none.
+             * @example 1
+             */
+            outcome: string | null;
+            /**
+             * Format: date-time
+             * @description The current step's resolved_at.
+             * @example 2026-11-03T12:41:09Z
+             */
+            resolved_at: string | null;
+            /**
+             * @description Whether this member's outcome was reversed at least once.
+             * @example false
+             */
+            reversed: boolean;
+            /**
+             * @description As on the matched event's member. Only active members count in agreement, disputed, reversed and resolved_at.
+             * @example active
+             * @enum {string}
+             */
+            status: "active" | "inactive";
+            /** @description Every resolution event skewtape stored for the member's market, in seq order, as GET /v1/resolutions serves it. On GET /v1/resolution_ledger/{event_id} only, and empty for a blocked member; absent on the list. */
+            steps?: components["schemas"]["Resolution"][];
+            /**
+             * @description Venue key of the member market.
+             * @example polymarket
              */
             venue: string;
         };
@@ -1839,23 +2502,83 @@ export interface components {
         };
         Venue: {
             /**
+             * @description Whether skewtape serves any of the venue's data: false for a
+             *     pending venue, and for a venue the data policy blocks for every
+             *     request on every surface.
+             * @example true
+             */
+            available?: boolean;
+            /**
              * @description True when the venue is still in beta.
              * @example false
              */
             beta: boolean;
             coverage?: components["schemas"]["VenueCoverage"];
             /**
+             * @description The venue's name as skewtape's pages write it.
+             * @example Polymarket
+             */
+            display_name?: string;
+            /**
              * @description Notices about this venue's data, such as volume_quality_flagged. Empty when there are none.
              * @example []
              */
             flags: string[];
             /**
+             * @description Whether the REST API or the bundles serve at least one of the venue's kinds (rights[].history).
+             * @example true
+             */
+            history_data?: boolean;
+            /**
              * @description Venue key, as the venue query parameters take it.
              * @example polymarket
              */
             key: string;
+            /**
+             * @description Whether skewtape's public event pages link each of the venue's
+             *     markets to its page on the venue (market_url on
+             *     /v1/public/events). False where skewtape holds no checked
+             *     address form for the venue's pages. A link that spells a
+             *     question is left out where the data policy masks questions.
+             * @example true
+             */
+            link_out?: boolean;
+            /**
+             * @description Whether the live feed serves the venue and carries at least one of its kinds (rights[].live).
+             * @example true
+             */
+            live_data?: boolean;
+            /**
+             * @description What each plan reads of this venue, one entry per plan in the
+             *     order of GET /v1/plans. Built from the rules the API applies, so
+             *     it shows what a key of that plan gets. Every list is empty for a
+             *     venue that is not available.
+             */
+            plans?: components["schemas"]["VenuePlan"][];
+            redistribution?: components["schemas"]["VenueRedistribution"];
             /** @description The rights and earliest history of each kind of data. */
             rights: components["schemas"]["VenueKindRights"][];
+            status?: components["schemas"]["VenueStatus"];
+            surfaces?: components["schemas"]["VenueSurfaces"];
+            unavailable?: components["schemas"]["VenueUnavailable"];
+        };
+        /** @description How many venues data lists with each status, and how many planned lists. */
+        VenueCounts: {
+            /**
+             * Format: int32
+             * @example 7
+             */
+            live: number;
+            /**
+             * Format: int32
+             * @example 1
+             */
+            pending: number;
+            /**
+             * Format: int32
+             * @example 16
+             */
+            planned: number;
         };
         /** @description How many of the venue's closed markets carry a final resolution, and when that was last counted. Absent until it has been counted. */
         VenueCoverage: {
@@ -1886,6 +2609,19 @@ export interface components {
         };
         VenueKindRights: {
             /**
+             * @description pending_release when skewtape holds this kind's rows back until
+             *     their release (the venue's other kinds are served); null
+             *     otherwise.
+             */
+            held?: components["schemas"]["VenueKindRightsHeld"] | null;
+            /**
+             * @description Whether this kind's stored rows are served: on the REST API or in
+             *     the bundles, as the venue's surfaces say. False while the kind is
+             *     held (held).
+             * @example true
+             */
+            history?: boolean;
+            /**
              * Format: date-time
              * @description Earliest time skewtape holds this kind from, or null when unknown.
              * @example 2020-09-01T00:00:00Z
@@ -1897,6 +2633,14 @@ export interface components {
              * @enum {string}
              */
             kind: "markets" | "trades" | "resolutions";
+            /**
+             * @description Whether the live feed carries this kind for the venue as it
+             *     happens. Markets and resolutions reach the feed as skewtape
+             *     stores them; trades only from a venue whose live stream sends
+             *     them.
+             * @example true
+             */
+            live?: boolean;
             /**
              * @description What the source's recorded terms allow for this kind: raw,
              *     derived_only (only derived use, such as matching) or none. With
@@ -1910,8 +2654,36 @@ export interface components {
              * @enum {string}
              */
             rights: "raw" | "derived_only" | "none";
+            /**
+             * @description Where skewtape's rows of this kind come from, one entry per kind
+             *     of source, the main one first. Empty when skewtape has none of
+             *     this kind to serve (held, or not read).
+             */
+            sources?: components["schemas"]["VenueKindSource"][];
+        };
+        /**
+         * @description Why skewtape holds a kind's rows back: pending_release, until their
+         *     release. A named schema so the field that carries it can be null
+         *     (OpenAPI 3.0 reads nullable beside an enum that lists no null as not
+         *     nullable, and so do the SDK generators).
+         * @enum {string}
+         */
+        VenueKindRightsHeld: "pending_release";
+        VenueKindSource: {
+            /** @description The credit line a copy of this source's rows must carry, word for word, or null when none is needed. */
+            attribution: string | null;
+            /** @description A short name for display of whom attribution credits, such as Envio for Polymarket's bulk history; null when attribution is null. */
+            name: string | null;
+            /**
+             * @description chain: read from the chain the venue settles on. venue_api: the
+             *     venue's own API. bulk_dataset: a dataset read whole, by the file.
+             * @example chain
+             * @enum {string}
+             */
+            source: "chain" | "venue_api" | "bulk_dataset";
         };
         VenueList: {
+            counts?: components["schemas"]["VenueCounts"];
             data: components["schemas"]["Venue"][];
             /**
              * @description The name of the data policy in force for every request:
@@ -1927,12 +2699,115 @@ export interface components {
              */
             planned?: components["schemas"]["PlannedVenue"][];
         };
+        VenuePlan: {
+            /**
+             * @description The bundle lines of GET /v1/plans that carry this venue's rows for
+             *     the plan: the History snapshot purchase, the latest snapshot, the
+             *     monthly deltas, downloads with an API key and delivery to the
+             *     account's bucket.
+             */
+            bundles: ("snapshot_purchase" | "latest_snapshot" | "deltas" | "key_downloads" | "delivery")[];
+            /**
+             * @description Which of the venue's candles the plan reads: daily candles alone,
+             *     or every resolution. Null when rest has no candles.
+             */
+            candles: components["schemas"]["VenuePlanCandles"] | null;
+            /** @description The live feed topics on which the plan receives this venue's rows. */
+            feed_topics: components["schemas"]["FeedTopic"][];
+            /** @description Whether the plan's paid MCP data tools read this venue's rows. */
+            mcp: boolean;
+            plan: components["schemas"]["PlanId"];
+            /** @description The REST datasets in which the plan's keys read this venue's rows. */
+            rest: components["schemas"]["PlanDataset"][];
+        };
+        /**
+         * @description Which of a venue's candles a plan reads, daily candles alone or every resolution.
+         * @enum {string}
+         */
+        VenuePlanCandles: "daily" | "all";
+        /**
+         * @description The terms under which a customer may pass this venue's data, or data
+         *     derived from it, to its own users. Null when the venue is not
+         *     available.
+         */
+        VenueRedistribution: {
+            /** @description The credit line a copy of this venue's data must carry, word for word, or null when none is needed. */
+            attribution: string | null;
+            /**
+             * @description per_contract: every plan covers the customer's own use; passing
+             *     data to the customer's own users needs a custom contract, which
+             *     says what may be passed, venue by venue.
+             * @example per_contract
+             * @enum {string}
+             */
+            terms: "per_contract";
+        } | null;
+        /**
+         * @description live: skewtape serves the venue's data, as its surfaces say.
+         *     pending: skewtape lists the venue and serves none of its data yet.
+         *     A venue it plans to serve and does not ingest yet is in planned.
+         * @example live
+         * @enum {string}
+         */
+        VenueStatus: "live" | "pending";
+        /**
+         * @description One surface of the venue: the REST API and the paid MCP tools
+         *     (rest), the live feed (live_feed), the History snapshots, the
+         *     monthly deltas and the sample (bundles), and those bundles delivered
+         *     to the account's own bucket (bucket_delivery).
+         */
+        VenueSurface: {
+            /**
+             * @description The data policy's effect for every request.
+             * @example allow
+             * @enum {string}
+             */
+            effect: "allow" | "mask" | "block";
+            /**
+             * @description The fields set to null when effect is mask; empty otherwise.
+             * @example []
+             */
+            mask_fields: string[];
+            /** @description The reason code when effect is mask or block; null otherwise. */
+            reason_code: string | null;
+            /**
+             * @description Whether the surface serves the venue's rows (effect allow or mask).
+             * @example true
+             */
+            served: boolean;
+            /**
+             * @description Whether a country rule changes this for requests from some countries.
+             * @example false
+             */
+            varies_by_country: boolean;
+        };
+        /** @description What the data policy does with the venue's data on each surface, for a request with no country rule. */
+        VenueSurfaces: {
+            bucket_delivery: components["schemas"]["VenueSurface"];
+            bundles: components["schemas"]["VenueSurface"];
+            live_feed: components["schemas"]["VenueSurface"];
+            rest: components["schemas"]["VenueSurface"];
+        };
+        /** @description Why the venue's data is not served. Null when available is true. */
+        VenueUnavailable: {
+            /**
+             * @description The public sentence for it.
+             * @example Kalshi data is not available at the moment.
+             */
+            reason: string;
+            /**
+             * @description The data policy's reason code, as block_reason_code elsewhere.
+             * @example venue_unavailable
+             */
+            reason_code: string;
+        } | null;
     };
     responses: {
         /**
-         * @description forbidden_plan: the plan does not allow this request, and error.plan
-         *     names the unlocking plan. blocked: the data policy withholds this
-         *     venue's data, and error.block_reason_code says why.
+         * @description forbidden_plan: the plan does not allow this request, error.plan
+         *     names the unlocking plan and error.upgrade_url where to compare and
+         *     change plans. blocked: the data policy withholds this venue's data,
+         *     and error.block_reason_code says why.
          *     demo_scope_denied: the public demo key of www.skewtape.com/demo may
          *     not read this.
          */
@@ -1949,8 +2824,9 @@ export interface components {
         };
         /**
          * @description Plan does not allow this request; error.plan names the unlocking
-         *     plan. demo_scope_denied: the public demo key of
-         *     www.skewtape.com/demo may not read this.
+         *     plan and error.upgrade_url where to compare and change plans.
+         *     demo_scope_denied: the public demo key of www.skewtape.com/demo may
+         *     not read this.
          */
         ForbiddenPlan: {
             headers: {
@@ -1998,6 +2874,35 @@ export interface components {
             headers: {
                 "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
                 "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                "X-Request-Id": components["headers"]["X-Request-Id"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
+         * @description The event was retired and its page will not come back. error.code is
+         *     not_found.
+         */
+        PublicGone: {
+            headers: {
+                "Cache-Control": components["headers"]["Cache-Control"];
+                "X-Request-Id": components["headers"]["X-Request-Id"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorEnvelope"];
+            };
+        };
+        /**
+         * @description No public page has this slug: none was ever made, or the event has
+         *     fewer than two members the pages may show today. error.code is
+         *     not_found.
+         */
+        PublicNotFound: {
+            headers: {
+                "Cache-Control": components["headers"]["Cache-Control"];
                 "X-Request-Id": components["headers"]["X-Request-Id"];
                 [name: string]: unknown;
             };
@@ -2079,6 +2984,18 @@ export interface components {
          *     not use a match nobody had while the markets traded passes false.
          */
         MatchedAfterResolution: boolean;
+        /**
+         * @description Words separated by spaces, at most 10, as on GET /v1/public/events:
+         *     an event is listed when each word is part of its question or of the
+         *     name of a venue one of its active members is on, case and accents
+         *     aside (zurich finds Zürich). The question is the one this request
+         *     is served, and a venue the data policy does not ship is not matched
+         *     by its name. Spaces alone search nothing. q filters as the others
+         *     do: the order is the one sort and order give, and next_cursor
+         *     carries q.
+         * @example rate cut
+         */
+        MatchedEventsQ: string;
         /**
          * @description asc (the default) or desc, for the sort and its tie-breakers alike.
          *     Rows with no value for the sort come last in both orders.
@@ -2728,6 +3645,18 @@ export interface operations {
                  */
                 sort?: "event_id" | "published_at";
                 /**
+                 * @description Words separated by spaces, at most 10, as on GET /v1/public/events:
+                 *     an event is listed when each word is part of its question or of the
+                 *     name of a venue one of its active members is on, case and accents
+                 *     aside (zurich finds Zürich). The question is the one this request
+                 *     is served, and a venue the data policy does not ship is not matched
+                 *     by its name. Spaces alone search nothing. q filters as the others
+                 *     do: the order is the one sort and order give, and next_cursor
+                 *     carries q.
+                 * @example rate cut
+                 */
+                q?: components["parameters"]["MatchedEventsQ"];
+                /**
                  * @description Link flag filter. true keeps the matched events whose every link has
                  *     same_subject true; false keeps those with at least one link where it
                  *     is false. An event where it is null on a link and false on none is
@@ -2932,6 +3861,18 @@ export interface operations {
                  */
                 sort?: "event_id" | "published_at";
                 /**
+                 * @description Words separated by spaces, at most 10, as on GET /v1/public/events:
+                 *     an event is listed when each word is part of its question or of the
+                 *     name of a venue one of its active members is on, case and accents
+                 *     aside (zurich finds Zürich). The question is the one this request
+                 *     is served, and a venue the data policy does not ship is not matched
+                 *     by its name. Spaces alone search nothing. q filters as the others
+                 *     do: the order is the one sort and order give, and next_cursor
+                 *     carries q.
+                 * @example rate cut
+                 */
+                q?: components["parameters"]["MatchedEventsQ"];
+                /**
                  * @description Link flag filter. true keeps the matched events whose every link has
                  *     same_subject true; false keeps those with at least one link where it
                  *     is false. An event where it is null on a link and false on none is
@@ -3122,6 +4063,134 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    listPublicEvents: {
+        parameters: {
+            query?: {
+                /** @description Only the events of this section. */
+                category?: components["schemas"]["PublicEventCategory"];
+                /** @description Only the events with this agreement. */
+                agreement?: components["schemas"]["PublicEventAgreement"];
+                /**
+                 * @description volume (the default): the shown members' volume in US dollars on
+                 *     the as_of day, highest first, none last. recent: the event's day,
+                 *     resolved_on or else as_of, newest first, then volume. venues: the
+                 *     shown member count, highest first, then the recent order.
+                 *     disagreed: the events whose members disagreed first, then the
+                 *     recent order. Ties are broken by event_id.
+                 */
+                sort?: "volume" | "recent" | "venues" | "disagreed";
+                /**
+                 * @description Words separated by spaces, at most 10: an event is listed when
+                 *     each word is part of its question or of a shown venue's name,
+                 *     case and accents aside (zurich finds Zürich). Spaces alone search
+                 *     nothing.
+                 */
+                q?: string;
+                /**
+                 * @description How many events of the list to skip, from 0, for a page read by
+                 *     its number; not with cursor. Past total, items is empty.
+                 */
+                offset?: number;
+                /** @description Page size. Default 50, at most 2,000, which holds the whole index today. */
+                limit?: number;
+                /**
+                 * @description Opaque pagination cursor from a previous next_cursor. Bound to the
+                 *     operation and its query filters (not limit). Tampered, malformed,
+                 *     foreign-route or foreign-query cursors are 400 invalid_request with
+                 *     no detail.
+                 */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description The ETag of an earlier answer; 304 when the answer has not changed since. */
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the events with a public page */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["Cache-Control"];
+                    ETag: components["headers"]["ETag"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicEventList"];
+                };
+            };
+            /** @description The answer has not changed since the ETag sent in If-None-Match. */
+            304: {
+                headers: {
+                    "Cache-Control": components["headers"]["Cache-Control"];
+                    ETag: components["headers"]["ETag"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["InvalidRequest"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
+    getPublicEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of an earlier answer; 304 when the answer has not changed since. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @example will-halden-bay-pass-a-transit-levy-before-2027 */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event's page data */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["Cache-Control"];
+                    ETag: components["headers"]["ETag"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicEventPage"];
+                };
+            };
+            /** @description The event was merged into another; Location is the other event's page route. */
+            301: {
+                headers: {
+                    "Cache-Control": components["headers"]["Cache-Control"];
+                    /** @description The page route of the event this one was merged into, /v1/public/events/{slug}. */
+                    Location?: string;
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The answer has not changed since the ETag sent in If-None-Match. */
+            304: {
+                headers: {
+                    "Cache-Control": components["headers"]["Cache-Control"];
+                    ETag: components["headers"]["ETag"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["PublicNotFound"];
+            410: components["responses"]["PublicGone"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Internal"];
+        };
+    };
     getQuoteContext: {
         parameters: {
             query?: never;
@@ -3143,6 +4212,133 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuoteContext"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPlan"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description rate_limited: wait the Retry-After seconds, then send again.
+             *     quota_exceeded: the month's calls are used; error.resets_at says
+             *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
+             */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["Retry-After"];
+                    "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
+                    "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listResolutionLedger: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only events with a served member on this venue.
+                 * @example polymarket
+                 */
+                venue?: string;
+                /** @description Only events with this agreement. */
+                agreement?: components["schemas"]["ResolutionLedgerAgreement"];
+                /** @description true lists only events in which a served member's resolution was disputed at least once; false only events in which none was. */
+                disputed?: boolean;
+                /** @description true lists only events in which a served member's outcome was reversed at least once; false only events in which none was. */
+                reversed?: boolean;
+                /** @description Only events whose resolved_at is at or after this UTC time. */
+                resolved_after?: string;
+                /** @description Only events whose resolved_at is before this UTC time. */
+                resolved_before?: string;
+                /**
+                 * @description Page size. Default 100, maximum 1,000. It may change from one page
+                 *     to the next; the cursor does not depend on it.
+                 */
+                limit?: components["parameters"]["Limit"];
+                /**
+                 * @description Opaque pagination cursor from a previous next_cursor. Bound to the
+                 *     operation and its query filters (not limit). Tampered, malformed,
+                 *     foreign-route or foreign-query cursors are 400 invalid_request with
+                 *     no detail.
+                 */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of ledger entries */
+            200: {
+                headers: {
+                    "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
+                    "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolutionLedgerList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenPlan"];
+            /**
+             * @description rate_limited: wait the Retry-After seconds, then send again.
+             *     quota_exceeded: the month's calls are used; error.resets_at says
+             *     when the quota resets and error.upgrade_url where to raise it.
+             *     lookup_rate_limited: too many invalid API keys came from this
+             *     address; fix the key rather than retry, since every retry with a
+             *     bad key counts against the address again.
+             */
+            429: {
+                headers: {
+                    "Retry-After": components["headers"]["Retry-After"];
+                    "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
+                    "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            500: components["responses"]["Internal"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getResolutionLedgerEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event's ledger */
+            200: {
+                headers: {
+                    "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
+                    "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
+                    "X-Request-Id": components["headers"]["X-Request-Id"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolutionLedgerEntry"];
                 };
             };
             400: components["responses"]["InvalidRequest"];
@@ -3269,6 +4465,7 @@ export interface operations {
             /** @description Enabled venues */
             200: {
                 headers: {
+                    "Cache-Control": components["headers"]["Cache-Control"];
                     "X-RateLimit-Limit": components["headers"]["X-RateLimit-Limit"];
                     "X-RateLimit-Remaining": components["headers"]["X-RateLimit-Remaining"];
                     "X-Request-Id": components["headers"]["X-Request-Id"];

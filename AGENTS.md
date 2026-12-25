@@ -42,7 +42,7 @@ const event = await sk.events.get("st_evt_00412");
 2. **Markets** of one venue, with their outcomes, status and `fee_category`. `limit` is the most items a list returns, and up to 1,000 is one call. Without it a list is every item, a page a call, each against the plan's monthly calls, so pass a limit unless you need them all: this reads five markets in one call.
 
 ```ts
-for await (const market of sk.markets({ venue: "kalshi", limit: 5 })) {
+for await (const market of sk.markets({ venue: "polymarket", limit: 5 })) {
   console.log(market.market_id, market.status, market.fee_category);
 }
 ```
@@ -68,9 +68,9 @@ for await (const candle of sk.candles({ res: "1h", eventId: "st_evt_00412", sinc
 5. **Fee schedules**, to net fees out of a fill: the row in force for a market's `fee_category` at the fill's time, and the fee it gives.
 
 ```ts
-const rows = await sk.fees({ venue: "kalshi" }).toArray();
-const row = selectFeeRow(rows, "kalshi", "quadratic:1", since);
-if (row) console.log(row.category, takerFeeRaw(row, 10_000_000_000n, 4_000_000_000n, 8));
+const rows = await sk.fees({ venue: "polymarket" }).toArray();
+const row = selectFeeRow(rows, "polymarket", "sports", since);
+if (row) console.log(row.category, takerFeeRaw(row, 100_000_000n, 40_000_000n, 6));
 ```
 
 Every list pages itself: iterate for the items, `.pages()` for the pages, `.first()` for the first item (one call), `.toArray()` for all of them. Nothing is fetched until you iterate. `limit` caps the items a list returns; `pageSize` (1 to 1,000, 100 by default) sets how many one call asks for, and changes the number of calls, never the items. Until 0.1.12 `limit` was the page size and a list always ran to its end.
@@ -82,7 +82,7 @@ Every list pages itself: iterate for the items, `.pages()` for the pages, `.firs
 - `sk.stream({ topics, venues, markets, resumeFrom })`: the live feed (Builder and Pro) as an iterator that reconnects by itself, resuming from the last seq it gave, and drops a trade it already gave, by `(venue, tx_hash, log_index)`. On Node 20 pass a `WebSocket` (the ws package's).
 - `sk.backtest(trades)`: fee-aware P&L for trades you supply, over the recorded history. It is arithmetic on history: it forecasts nothing, suggests no trade and optimises nothing. A trade no fee row covers is refused: give its `fee_category` on the trade, or pass `onMissingFee: "zero"` to count its fee as zero with a warning.
 - `sk.download(url, dest)` and `sk.download.verify(folder)`: bundle files, resumed and checked against their sha256.
-- `sk.kalshi()`: an optional read-only client of Kalshi's own API, under your own Kalshi membership. It is not how Skewtape's Kalshi data is delivered.
+- `sk.kalshi()`: an optional read-only client of Kalshi's own API, under your own Kalshi membership. It is not how skewtape delivers data, and Kalshi data is not available from skewtape at the moment.
 - `route({ venue, ... })` (also `sk.route`): an unsigned order for Polymarket or Hyperliquid with your own builder code or fee. It never signs, never sends and never takes a private key; you sign and send it. `geoblock.polymarket()` asks Polymarket whether it takes orders from this machine's location: one indication, not a licence.
 
 ## Errors and limits

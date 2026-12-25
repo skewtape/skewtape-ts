@@ -16,18 +16,18 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { MockAPI } from "./mock.js";
 
 const PACKAGE = join(fileURLToPath(import.meta.url), "..", "..");
-const KALSHI_ROW = {
-  category: "quadratic:1",
-  effective_from: "2026-07-07T00:00:00Z",
+const SPORTS_ROW = {
+  category: "sports",
+  effective_from: "2026-10-28T00:00:00Z",
   effective_to: null,
   formula: "quadratic",
-  maker_rebate_params: {},
+  maker_rebate_params: { rebate_share_micros: 150000 },
   min_fee_micros: null,
-  rounding: "up",
+  rounding: "down",
   schema_version: "1.0.0",
-  source_url: "https://kalshi.com/docs/kalshi-fee-schedule.pdf",
-  taker_params: { rate_micros: 70000, round_step_micros: 1 },
-  venue: "kalshi",
+  source_url: "https://docs.polymarket.com/trading/fees",
+  taker_params: { rate_micros: 50000, round_step_micros: 10 },
+  venue: "polymarket",
 };
 
 test("AGENTS.md runs against the mock", async () => {
@@ -40,7 +40,7 @@ test("AGENTS.md runs against the mock", async () => {
   const source = pathToFileURL(join(PACKAGE, "src", "index.ts")).href;
   const module = blocks.join("\n").replace(/from "skewtape";/g, `from ${JSON.stringify(source)};`);
   const api = new MockAPI();
-  api.pages["/v1/fees"] = [{ data: [KALSHI_ROW], next_cursor: null }];
+  api.pages["/v1/fees"] = [{ data: [SPORTS_ROW], next_cursor: null }];
   const dir = mkdtempSync(join(tmpdir(), "skewtape-agents-"));
   // .mts: an ES module wherever it sits, top-level await included.
   const file = join(dir, "agents.mts");
@@ -66,5 +66,5 @@ test("AGENTS.md runs against the mock", async () => {
   const paths = api.requests.map((r) => new URL(r.url).pathname);
   for (const path of ["/v1/matched_events", "/v1/matched_events/st_evt_00412", "/v1/markets", "/v1/fills", "/v1/candles", "/v1/fees"]) assert.ok(paths.includes(path), path);
   assert.deepEqual(api.to("/v1/markets").map((r) => new URL(r.url).searchParams.get("limit")), ["5"], "the markets example is one call, for five");
-  assert.ok(printed.includes("quadratic:1 168000000"), "the fee example prints the row and its fee");
+  assert.ok(printed.includes("sports 1200000"), "the fee example prints the row and its fee: 0.05 x 100 x 0.40 x 0.60 = 1.2");
 });

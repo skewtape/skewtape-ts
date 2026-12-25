@@ -166,3 +166,38 @@ test("matched event lists (sk.events, sk.pairs): sort and order go out on every 
     assert.equal(q.get("order"), "asc");
   }
 });
+
+test("resolutionLedger: every filter goes out on every page, and get reads one entry with its steps", async () => {
+  const api = new MockAPI();
+  const n = twoPages(api, "/v1/resolution_ledger", "resolution_ledger");
+  const sk = client(api);
+  const rows = await sk
+    .resolutionLedger({
+      venue: "polymarket",
+      agreement: "disagreed",
+      disputed: true,
+      reversed: false,
+      resolvedAfter: new Date("2026-11-01T00:00:00Z"),
+      resolvedBefore: "2026-11-08T00:00:00Z",
+    })
+    .toArray();
+  assert.equal(rows.length, 2 * n);
+  assert.equal(rows[0]!.agreement, "agreed");
+  const pages = sent(api, "/v1/resolution_ledger");
+  assert.equal(pages[1]!.get("cursor"), "c2");
+  for (const q of pages) {
+    assert.equal(q.get("venue"), "polymarket");
+    assert.equal(q.get("agreement"), "disagreed");
+    assert.equal(q.get("disputed"), "true");
+    assert.equal(q.get("reversed"), "false");
+    assert.equal(q.get("resolved_after"), "2026-11-01T00:00:00.000Z");
+    assert.equal(q.get("resolved_before"), "2026-11-08T00:00:00Z");
+  }
+  await sk.resolutionLedger().toArray();
+  const bare = sent(api, "/v1/resolution_ledger").at(-1)!;
+  for (const k of ["venue", "agreement", "disputed", "reversed", "resolved_after", "resolved_before"]) {
+    assert.equal(bare.get(k), null, k);
+  }
+  const entry = await sk.resolutionLedger.get("st_evt_00412");
+  assert.equal(entry.members[0]!.steps!.length, golden<{ members: Array<{ steps: unknown[] }> }>("resolution_ledger_event").members[0]!.steps.length);
+});

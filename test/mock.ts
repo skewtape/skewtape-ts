@@ -41,6 +41,7 @@ const byPath: Record<string, string> = {
   "/v1/fills": "fills",
   "/v1/candles": "candles",
   "/v1/resolutions": "resolutions",
+  "/v1/resolution_ledger": "resolution_ledger",
   "/v1/fees": "fees",
   "/v1/venues": "venues",
 };
@@ -146,6 +147,10 @@ export class MockAPI {
     if (path.startsWith("/v1/matched_events/")) {
       const event = golden<{ event_id: string }>("matched_event");
       if (path.slice(path.lastIndexOf("/") + 1) === event.event_id) return json(200, event);
+    }
+    if (path.startsWith("/v1/resolution_ledger/")) {
+      const entry = golden<{ event_id: string }>("resolution_ledger_event");
+      if (path.slice(path.lastIndexOf("/") + 1) === entry.event_id) return json(200, entry);
     }
     if (path.startsWith("/v1/markets/")) {
       const [venue, marketId] = path.slice("/v1/markets/".length).split("/", 2);

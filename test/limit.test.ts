@@ -273,7 +273,7 @@ test("sk.pairs caps what it returns and asks for whole pages", async () => {
   const api = new MockAPI();
   const sk = client(api);
   const event = golden<MatchedEvent>("matched_event");
-  const three = { ...event, event_id: "st_evt_three", members: [...event.members, { ...event.members[0]!, venue: "limitless" }] };
+  const three = { ...event, event_id: "st_evt_three", members: [...event.members, { ...event.members[0]!, venue: "predictfun" }] };
   const two = range(0, 5).map((i) => ({ ...event, event_id: `st_evt_two_${i}` }));
   api.paged["/v1/matched_events"] = [three, two[0]!, three, two[1]!, two[2]!, two[3]!, two[4]!];
   assert.deepEqual((await sk.pairs({ limit: 2 }).toArray()).map((e) => e.event_id), ["st_evt_two_0", "st_evt_two_1"]);

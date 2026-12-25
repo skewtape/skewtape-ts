@@ -3,7 +3,7 @@
   "vectors": [
     {
       "name": "golden_kalshi_resolved_yes",
-      "about": "The golden P&L. Kalshi's sample market (resolved yes on 3 Nov 2026), quadratic:1: buy 100 yes at 0.40, buy 50 no at 0.55, sell 30 yes at 0.62. Fees by hand: 0.07 x 100 x 0.40 x 0.60 = 1.68, 0.07 x 50 x 0.55 x 0.45 = 0.86625, 0.07 x 30 x 0.62 x 0.38 = 0.49476.",
+      "about": "The golden P&L. A made-up Kalshi market (resolved yes on 3 Nov 2026), quadratic:1: buy 100 yes at 0.40, buy 50 no at 0.55, sell 30 yes at 0.62. Fees by hand: 0.07 x 100 x 0.40 x 0.60 = 1.68, 0.07 x 50 x 0.55 x 0.45 = 0.86625, 0.07 x 30 x 0.62 x 0.38 = 0.49476.",
       "inputs": {
         "as_of": "2026-11-04T00:00:00Z",
         "fees": [
@@ -61,7 +61,7 @@
         "markets": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "fee_category": "quadratic:1",
             "status": "resolved",
             "outcomes": [
@@ -79,7 +79,7 @@
         "resolutions": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "seq": 1,
             "event_type": "resolved",
             "outcome": "yes",
@@ -92,7 +92,7 @@
         "trades": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "buy",
             "ts": "2026-11-02T10:00:00Z",
@@ -102,7 +102,7 @@
           },
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "no",
             "side": "buy",
             "ts": "2026-11-02T11:00:00Z",
@@ -112,7 +112,7 @@
           },
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "sell",
             "ts": "2026-11-02T20:00:00Z",
@@ -128,7 +128,7 @@
           {
             "index": 0,
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "buy",
             "role": "taker",
@@ -146,7 +146,7 @@
           {
             "index": 1,
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "no",
             "side": "buy",
             "role": "taker",
@@ -164,7 +164,7 @@
           {
             "index": 2,
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "sell",
             "role": "taker",
@@ -183,7 +183,7 @@
         "positions": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "decimals": 8,
             "shares_raw": 7000000000,
@@ -202,7 +202,7 @@
           },
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "no",
             "decimals": 8,
             "shares_raw": 5000000000,
@@ -5024,7 +5024,7 @@
         "markets": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "fee_category": "quadratic:1",
             "status": "resolved",
             "outcomes": [
@@ -5042,7 +5042,7 @@
         "resolutions": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "seq": 1,
             "event_type": "resolved",
             "outcome": "yes",
@@ -5055,7 +5055,7 @@
         "trades": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "buy",
             "ts": "2026-11-05T00:00:00Z",
@@ -5127,7 +5127,7 @@
         "markets": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "fee_category": "quadratic:1",
             "status": "resolved",
             "outcomes": [
@@ -5145,7 +5145,7 @@
         "resolutions": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "seq": 1,
             "event_type": "resolved",
             "outcome": "yes",
@@ -5158,7 +5158,7 @@
         "trades": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "buy",
             "ts": "2026-11-02T10:00:00Z",
@@ -5231,7 +5231,7 @@
         "markets": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "fee_category": "quadratic:1",
             "status": "resolved",
             "outcomes": [
@@ -5249,7 +5249,7 @@
         "resolutions": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "seq": 1,
             "event_type": "resolved",
             "outcome": "yes",
@@ -5262,7 +5262,7 @@
         "trades": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "buy",
             "ts": "2026-11-02T10:00:00Z",
@@ -5334,7 +5334,7 @@
         "markets": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "fee_category": "quadratic:1",
             "status": "resolved",
             "outcomes": [
@@ -5352,7 +5352,7 @@
         "resolutions": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "seq": 1,
             "event_type": "resolved",
             "outcome": "yes",
@@ -5365,7 +5365,7 @@
         "trades": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "buy",
             "ts": "2026-11-02T10:00:00Z",
@@ -5437,7 +5437,7 @@
         "markets": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "fee_category": "quadratic:1",
             "status": "resolved",
             "outcomes": [
@@ -5455,7 +5455,7 @@
         "resolutions": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "seq": 1,
             "event_type": "resolved",
             "outcome": "yes",
@@ -5468,7 +5468,7 @@
         "trades": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "short",
             "ts": "2026-11-02T10:00:00Z",
@@ -5540,7 +5540,7 @@
         "markets": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "fee_category": "quadratic:1",
             "status": "resolved",
             "outcomes": [
@@ -5558,7 +5558,7 @@
         "resolutions": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "seq": 1,
             "event_type": "resolved",
             "outcome": "yes",
@@ -5571,7 +5571,7 @@
         "trades": [
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "buy",
             "ts": "2026-11-02T10:00:00Z",
@@ -5581,7 +5581,7 @@
           },
           {
             "venue": "kalshi",
-            "market_id": "KXKBORFI-26NOV030430SAMKTW-Y",
+            "market_id": "KXSAMPLE-26NOV05-A",
             "token_id": "yes",
             "side": "buy",
             "ts": "2026-11-02T11:00:00Z",

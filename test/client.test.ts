@@ -50,14 +50,14 @@ test("the key comes from the argument or the environment; every request carries 
 test("markets: the page's items, the query, get, and the Polymarket row served whole", async () => {
   const api = new MockAPI();
   const sk = client(api);
-  const markets = await sk.markets({ venue: "kalshi" }).toArray();
+  const markets = await sk.markets({ venue: "limitless" }).toArray();
   const want = golden<{ data: Array<{ market_id: string }> }>("markets").data.map((m) => m.market_id);
   assert.deepEqual(markets.map((m) => m.market_id), want);
-  assert.equal(params(api.requests.at(-1)!).get("venue"), "kalshi");
+  assert.equal(params(api.requests.at(-1)!).get("venue"), "limitless");
   assert.ok(params(api.requests.at(-1)!).has("limit"));
-  const first = await sk.markets.get("kalshi", markets[0]!.market_id);
+  const first = await sk.markets.get("limitless", markets[0]!.market_id);
   assert.equal(first.market_id, markets[0]!.market_id);
-  assert.equal(first.fee_category, "quadratic:1");
+  assert.equal(first.fee_category, null, "a Limitless market has no fee category: its venue's * row prices it");
   const poly = markets.find((m) => m.venue === "polymarket")!;
   const wantPoly = golden<{ data: Array<{ venue: string; question: string | null }> }>("markets").data.find((m) => m.venue === "polymarket")!;
   assert.equal(poly.blocked, false);
@@ -75,9 +75,11 @@ test("events paginate across cursors; pages(), first() and get", async () => {
   ];
   const sk = client(api);
   const ids: string[] = [];
-  for await (const e of sk.events({ minConfidence: 0.9, resolutionEqual: true, matchedAfterResolution: false })) ids.push(e.event_id);
+  for await (const e of sk.events({ q: "Zürich rate", minConfidence: 0.9, resolutionEqual: true, matchedAfterResolution: false })) ids.push(e.event_id);
   assert.deepEqual(ids, [event.event_id, "st_evt_00002"]);
   const [first, next] = api.to("/v1/matched_events");
+  assert.equal(params(first!).get("q"), "Zürich rate");
+  assert.equal(params(next!).get("q"), "Zürich rate");
   assert.equal(params(first!).get("min_confidence"), "0.9");
   assert.equal(params(first!).get("resolution_equal"), "true");
   assert.equal(params(first!).get("matched_after_resolution"), "false");
@@ -89,14 +91,14 @@ test("events paginate across cursors; pages(), first() and get", async () => {
   assert.equal(pages[0]!.items.length, 1);
   const got = await sk.events.get(event.event_id);
   assert.equal(got.question_canonical, event.question_canonical);
-  assert.equal(got.members[0]!.venue, "kalshi");
+  assert.equal(got.members[0]!.venue, "limitless");
   assert.equal((await sk.events({ minConfidence: 0.9 }).first())!.event_id, event.event_id);
 });
 
 test("pairs are the events with exactly two active members", async () => {
   const api = new MockAPI();
   const event = golden<MatchedEvent>("matched_event");
-  const three = { ...event, event_id: "st_evt_three", members: [...event.members, { ...event.members[0]!, venue: "limitless" }] };
+  const three = { ...event, event_id: "st_evt_three", members: [...event.members, { ...event.members[0]!, venue: "predictfun" }] };
   const inactive = { ...event, event_id: "st_evt_inactive", members: [event.members[0]!, { ...event.members[1]!, status: "inactive" as const }] };
   api.pages["/v1/matched_events"] = [{ data: [event, three, inactive], next_cursor: null }];
   const sk = client(api);
@@ -118,7 +120,7 @@ test("fills: since and until become from and to, the leg defaults to maker", asy
   assert.ok(q.get("from")!.startsWith("2026-11-01T00:00:00"));
   assert.ok(q.get("to")!.startsWith("2026-11-02T00:00:00"));
   assert.equal(q.get("leg"), "maker");
-  await sk.fills({ venue: "kalshi", marketId: "KXKBORFI-26NOV030430SAMKTW-Y", since, leg: "all" }).toArray();
+  await sk.fills({ venue: "polymarket", marketId: "0x8b2e5f0c4d7a19e3b6f2c8a0d4e7b1f39c5a2d8e6b0f4c7a1d9e3b5f8c2a6d40", since, leg: "all" }).toArray();
   q = params(api.requests.at(-1)!);
   assert.equal(q.get("leg"), "all");
   assert.ok(q.has("to"), "until defaults to now");
@@ -128,11 +130,11 @@ test("candles, resolutions, fees and venues", async () => {
   const api = new MockAPI();
   const sk = client(api);
   const since = new Date("2026-11-01T00:00:00Z");
-  const candles = await sk.candles({ venue: "kalshi", marketId: "KXKBORFI-26NOV030430SAMKTW-Y", res: "1h", since }).toArray();
+  const candles = await sk.candles({ venue: "polymarket", marketId: "0x8b2e5f0c4d7a19e3b6f2c8a0d4e7b1f39c5a2d8e6b0f4c7a1d9e3b5f8c2a6d40", res: "1h", since }).toArray();
   assert.equal(candles.length, golden<{ data: unknown[] }>("candles").data.length);
   assert.equal(params(api.requests.at(-1)!).get("res"), "1h");
-  assert.equal((await sk.resolutions({ venue: "kalshi" }).toArray()).length, golden<{ data: unknown[] }>("resolutions").data.length);
-  const fees = await sk.fees({ venue: "kalshi" }).toArray();
+  assert.equal((await sk.resolutions({ venue: "limitless" }).toArray()).length, golden<{ data: unknown[] }>("resolutions").data.length);
+  const fees = await sk.fees({ venue: "polymarket" }).toArray();
   assert.equal(fees[0]!.venue, golden<{ data: Array<{ venue: string }> }>("fees").data[0]!.venue);
   const venues = await sk.venues();
   assert.deepEqual(venues.map((v) => v.key), golden<{ data: Array<{ key: string }> }>("venues").data.map((v) => v.key));
@@ -164,13 +166,15 @@ test("a 429 is retried after Retry-After, then given up as RateLimitError", asyn
 test("errors carry the envelope", async () => {
   const api = new MockAPI();
   const sk = client(api);
-  const forbidden = golden<{ error: { plan: string } }>("error_forbidden_plan");
+  const forbidden = golden<{ error: { plan: string; upgrade_url: string } }>("error_forbidden_plan");
   api.errors["/v1/fills"] = [403, forbidden];
-  await assert.rejects(sk.fills({ venue: "kalshi", since: new Date("2026-11-01T00:00:00Z") }).toArray(), (err: unknown) => {
+  await assert.rejects(sk.fills({ venue: "polymarket", since: new Date("2026-11-01T00:00:00Z") }).toArray(), (err: unknown) => {
     assert.ok(err instanceof ForbiddenPlanError);
     assert.equal(err.status, 403);
     assert.equal(err.code, "forbidden_plan");
     assert.equal(err.plan, forbidden.error.plan);
+    assert.ok(forbidden.error.upgrade_url);
+    assert.equal(err.upgradeUrl, forbidden.error.upgrade_url);
     assert.ok(err.docsUrl!.endsWith("#forbidden_plan"));
     assert.ok(err.toString().includes(err.message) && err.toString().includes("forbidden_plan"));
     return true;

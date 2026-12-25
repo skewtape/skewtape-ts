@@ -25,7 +25,7 @@ const event = await sk.events.get("st_evt_00412");
 // Five markets of one venue, in one call. limit is the most items a list
 // returns; without it a list is every item, read a page a call, each
 // against your plan's monthly calls.
-for await (const market of sk.markets({ venue: "kalshi", limit: 5 })) {
+for await (const market of sk.markets({ venue: "polymarket", limit: 5 })) {
   console.log(market.market_id, market.status, market.fee_category);
 }
 
@@ -45,7 +45,7 @@ const pairs = await sk.pairs({ minConfidence: 0.9 }).toArray();
 The quickstart above is run against a mock API by the package's tests, so it stays current.
 
 - Every list (`markets`, `events`, `pairs`, `fills`, `candles`, `resolutions`, `fees`) returns a `Paginated`: `for await` for the items across pages, `.pages()` for the pages, `.first()` for the first item (one call), `.toArray()` for all of them. Nothing is fetched until you iterate. `limit` is the most items the list returns: `sk.markets({ limit: 2 })` is two markets in one call, and any limit up to 1,000 is one call. Without it the list is every item, a page a call, each against your plan's monthly calls. `pageSize` (1 to 1,000, 100 by default) is how many items one call asks for: it changes the number of calls, never the items. `sk.pairs({ limit })` caps the matched events it returns, and reads whole pages to find them, since its two-member filter runs in the client. `markets({ ... })` filters on the server: `status` (any of open, closed, resolved and voided), `category` (exact labels, at most 20), `venueEventId` (with `venue`), `closeAfter` and `closeBefore` (close_at at or after the one, before the other), `q` (a keyword search on the question), and `sort` (`venue` by default, `close_at`, `updated_at`, `first_seen_at`) with `order` (`asc` by default, or `desc`). `resolved: true` is `status: ["resolved"]` and `resolved: false` the three others, so it is one request per page; pass `resolved` or `status`, not both. `resolutions({ ... })` takes `resolvedAfter`, `resolvedBefore`, `sort` (`venue` or `resolved_at`) and `order`; `events` and `pairs` take `sort` (`event_id` or `published_at`) and `order`.
-- A `429 rate_limited`, or a `429` with no error body as a proxy sends, is retried with the server's `Retry-After` (three times in all by default, `maxRetries`). So is a `503` to a read: the API answers it when it could not reach its database for a moment (a restart), so your key was neither accepted nor refused. After the retries it throws `ServerError` with `retryAfter`. The download link's `POST` is not sent again, since each link given is logged against your account. A `429 lookup_rate_limited` (too many invalid keys from your address) throws `AuthenticationError` at once: fix the key. A `429 quota_exceeded` throws `QuotaExceededError` at once, with `resetsAt` and `upgradeUrl`. A request past `timeout` (30 seconds by default) throws a `SkewtapeError`. Any other error throws a `SkewtapeError` subclass (`AuthenticationError`, `ForbiddenPlanError` with `.plan`, `BlockedError` with `.blockReasonCode`, `NotFoundError`, `RateLimitError`, `QuotaExceededError`, `ServerError`), carrying the API's `code`, `message`, `docsUrl` and `requestId`.
+- A `429 rate_limited`, or a `429` with no error body as a proxy sends, is retried with the server's `Retry-After` (three times in all by default, `maxRetries`). So is a `503` to a read: the API answers it when it could not reach its database for a moment (a restart), so your key was neither accepted nor refused. After the retries it throws `ServerError` with `retryAfter`. The download link's `POST` is not sent again, since each link given is logged against your account. A `429 lookup_rate_limited` (too many invalid keys from your address) throws `AuthenticationError` at once: fix the key. A `429 quota_exceeded` throws `QuotaExceededError` at once, with `resetsAt` and `upgradeUrl`. A request past `timeout` (30 seconds by default) throws a `SkewtapeError`. Any other error throws a `SkewtapeError` subclass (`AuthenticationError`, `ForbiddenPlanError` with `.plan` and `.upgradeUrl`, `BlockedError` with `.blockReasonCode`, `NotFoundError`, `RateLimitError`, `QuotaExceededError`, `ServerError`), carrying the API's `code`, `message`, `docsUrl` and `requestId`.
 - `sk.download.bundles()` lists the History snapshots and monthly deltas your account may download, and `sk.download.bundle(bundleId, folder)` fetches one whole, resuming a partial download, checking each file's sha256 and the folder's `CHECKSUMS.sha256`; `sk.download.file(bundleId, path, dest)` fetches one file. They need a key on the Builder or Pro plan (a History purchase downloads from the dashboard), and the file host never sees the key. `sk.download(url, dest, { sha256 })` fetches a link you already hold; `sk.download.verify(folder)` checks a folder.
 - Withheld fields read `null` with `blocked` true and `block_reason_code` on the row: see [Data rights and geoblocking](https://docs.skewtape.com/rights).
 - The API adds values to its enums over time: a fill's `side` gained `unknown`, for a venue that publishes no side. A response is not checked against the types, so a value this version's types do not name arrives as it was sent and never fails a call. Give a `switch` on such a field a `default` branch.
@@ -53,9 +53,9 @@ The quickstart above is run against a mock API by the package's tests, so it sta
 - `sk.quote(eventId, { outcome, side, size })` is the best venue, or split across venues, for a size of one outcome of a matched event once each venue's taker fee is counted ([Quotes](https://docs.skewtape.com/quote)). It places nothing. One metered call reads the quote context (`sk.quoteContext(eventId)` alone); the books are read from each venue, from your machine, with a fetch that never carries your key. Amounts are integers in millionths (`net_micros`, `net_avg_price_micros`, ...). A venue that cannot be reached is left out and named in `skipped`, and none reachable throws `VenueUnreachableError`; members that do not resolve alike throw `RuleMismatchError` unless `allowRuleMismatch`; a venue whose fee is unknown (no fee row, or one the data policy withholds) is never compared with one whose fee is known: when a venue whose fee is known can fill some of the size, it is left out of the plan, quoted alone in `venues` before fees, and `warnings` says so (otherwise they are compared before fees, and `warnings` says the fee is not counted). Kalshi's book is Kalshi's public orderbook, read with no key (a member of a venue with no reader, such as the retired `kalshi_dflow`, is left out); any venue's reader can be replaced in `bookReaders`.
 
 ```ts
-// The best venue, or split, for 100 contracts of "yes" once each taker fee is
+// The best venue, or split, for 100 contracts of "Yes" once each taker fee is
 // counted: one metered call, then each venue's book. It places nothing.
-const q = await sk.quote("st_evt_00412", { outcome: "yes", side: "buy", size: 100 });
+const q = await sk.quote("st_evt_00412", { outcome: "Yes", side: "buy", size: 100 });
 console.log(q.plan, q.filled_micro, q.net_avg_price_micros, q.legs.map((leg) => [leg.venue, leg.size_micro]));
 for (const skip of q.skipped) console.log("left out:", skip.venue, skip.reason, skip.detail);
 for (const warning of q.warnings) console.log("warning:", warning);
@@ -82,11 +82,15 @@ npm install skewtape@latest
 `sk.backtest(trades)` replays trades you supply over the history skewtape records and gives their P&L before and after fees. It is arithmetic on history: it forecasts nothing, suggests no trade and optimises nothing.
 
 ```ts
-// Two trades on a real Kalshi market that resolved yes on 3 Nov 2026; the prices are illustrative, not the market's.
+// Two trades on the first market of the docs' sample event, which resolved on 3 Nov 2026. The event,
+// its markets and the prices are made up for the docs: use a market and prices of your own.
+const sample = await sk.events.get("st_evt_00412");
+const member = sample.members[0]!;
+const yes = (await sk.markets.get(member.venue, member.market_id)).outcomes[0]!.token_id;
 const result = await sk.backtest(
   [
-    { venue: "kalshi", market_id: "KXKBORFI-26NOV030430SAMKTW-Y", token_id: "yes", side: "buy", ts: "2026-11-02T10:00:00Z", size: "100", price: "0.40" },
-    { venue: "kalshi", market_id: "KXKBORFI-26NOV030430SAMKTW-Y", token_id: "yes", side: "sell", ts: "2026-11-02T20:00:00Z", size: "30", price: "0.62" },
+    { venue: member.venue, market_id: member.market_id, token_id: yes, side: "buy", ts: "2026-11-02T10:00:00Z", size: "100", price: "0.40" },
+    { venue: member.venue, market_id: member.market_id, token_id: yes, side: "sell", ts: "2026-11-02T20:00:00Z", size: "30", price: "0.62" },
   ],
   { asOf: "2026-11-04T00:00:00Z" },
 );
@@ -120,32 +124,30 @@ for await (const msg of stream) {
 
 ## Kalshi, live and optional
 
-skewtape's Kalshi data (markets, fills, candles, resolutions) comes from the calls above, under the Kalshi data licence. `sk.kalshi()` is something else: an optional live client that calls Kalshi's Trade API from your machine, under your own Kalshi membership, for a reading of the live venue beside that history. It is read only, writes nothing to disk, and never talks to a skewtape host.
+Kalshi data is not available from skewtape at the moment. `sk.kalshi()` is something else: an optional live client that calls Kalshi's Trade API from your machine, under your own Kalshi membership, for a reading of the live venue. It is read only, writes nothing to disk, and never talks to a skewtape host.
 
 ```ts
 const kalshi = sk.kalshi(); // public requests; with your own key: sk.kalshi({ accessKey: keyId, privateKey: pem })
 
-// The live Kalshi markets of a matched event, found by the ticker its kalshi
-// members carry.
-const event = await sk.events.get("st_evt_00412");
-for (const market of await kalshi.marketsFor(event)) {
-  console.log(market.ticker, market.status, market.yes_bid_dollars, market.yes_ask_dollars);
-}
+// One open market, then its book, its trades and its candlesticks.
+const market = await kalshi.markets({ status: "open", limit: 1 }).first();
+if (market === undefined) throw new Error("no open Kalshi market");
+console.log(market.ticker, market.status, market.yes_bid_dollars, market.yes_ask_dollars);
 
-const book = await kalshi.orderbook("KXKBORFI-26NOV030430SAMKTW-Y", { depth: 5 });
+const book = await kalshi.orderbook(market.ticker, { depth: 5 });
 console.log(book.best_yes_bid, book.best_no_bid);
 
-for await (const trade of kalshi.trades({ ticker: "KXKBORFI-26NOV030430SAMKTW-Y", since })) {
+for await (const trade of kalshi.trades({ ticker: market.ticker, since })) {
   console.log(trade.created_time, trade.taker_outcome_side, trade.yes_price_dollars, trade.count_fp);
 }
 
-const sticks = await kalshi.candlesticks("KXKBORFI-26NOV030430SAMKTW-Y", { period: "1h", since });
+const sticks = await kalshi.candlesticks(market.ticker, { period: "1h", since });
 ```
 
 - `kalshi.markets({ status, seriesTicker, eventTicker, tickers })`, `kalshi.market(ticker)`, `kalshi.trades({ ticker, since, until })`, `kalshi.orderbook(ticker, { depth })` and `kalshi.candlesticks(ticker, { period, since, until })` (`1m`, `1h` or `1d`; a Kalshi `1d` stick is a New York day). The two lists take `limit` (the most items) and `pageSize` as the lists above do. `kalshi.tickers(event)` and `kalshi.marketsFor(event)` read a matched event's `kalshi` members, whose `market_id` is the Kalshi ticker.
 - Prices and counts are Kalshi's own strings; every row keeps the whole JSON object in `raw`.
-- Kalshi serves older trades and settled markets from its `/historical` routes, past a cutoff that moves, and this client does not call them: for that history use `sk.fills` and `sk.markets`.
-- Your key goes in the options, from wherever you keep it; the client reads no environment variable. With one, every request is signed as Kalshi's docs describe (Ed25519 or RSA, through `node:crypto`) and counts against your account's rate-limit tier. Without one the calls are public requests. Kalshi's terms and rate limits apply to them, not your skewtape plan.
+- Kalshi serves older trades and settled markets from its `/historical` routes, past a cutoff that moves, and this client does not call them.
+- Your key goes in the options, from wherever you keep it; the client reads no environment variable. With one, every request is signed as Kalshi's docs describe (Ed25519 or RSA, through `node:crypto`) and counts against your account's rate-limit tier. Without one the calls are public requests. Kalshi's rate limits apply to them, not your skewtape plan.
 - A `429` is retried with a backoff (0.5, 1 and 2 seconds); a request past `timeout` (30 seconds by default) and any other error throw `KalshiError`, a `SkewtapeError` with Kalshi's `code`, `message` and `details`.
 
 ## Routing an order with your own code

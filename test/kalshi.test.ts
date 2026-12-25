@@ -193,8 +193,8 @@ test("kalshi join helpers use the ticker kalshi members carry", async () => {
   const api = new KalshiMock();
   const k = client(api);
   const event = golden<MatchedEvent>("matched_event");
-  const member = event.members[0]!;
-  assert.equal(member.venue, "kalshi");
+  // The sample event's first member (a Limitless market) made Kalshi's.
+  const member = { ...event.members[0]!, venue: "kalshi" };
   const page1 = golden<Markets>("kalshi/markets_page1").markets;
   event.members[0] = { ...member, market_id: page1[0]!.ticker };
   event.members.push({ ...member, market_id: page1[1]!.ticker });

@@ -3,7 +3,7 @@
  * that reconnects by itself (ADR-0013: the SDK handles reconnects). The
  * Python client's sk.stream does the same, rule for rule.
  *
- *   for await (const msg of sk.stream({ topics: ["trades"], venues: ["kalshi"] })) {
+ *   for await (const msg of sk.stream({ topics: ["trades"], venues: ["limitless"] })) {
  *     if (msg.op === "event" && msg.kind === "trade") ...
  *   }
  *
